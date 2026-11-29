@@ -30,28 +30,42 @@ export function renderPrivacyHtml(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Privacy Policy & Data Deletion — OmniPost</title>
+  <title>Privacy Policy & Data Protection — OmniPost Studio</title>
   <style>${EDITORIAL_LEGAL_CSS}</style>
 </head>
 <body>
   <main class="sheet">
-    <div class="eyebrow">OmniPost · Effective November 2026</div>
-    <h1>Privacy Policy & User Data Deletion</h1>
-    <p>OmniPost is a user-directed cross-platform publishing studio. We access, store, and transmit only the media, text, and OAuth 2.0 / AT Protocol tokens needed to publish posts explicitly initiated or scheduled by the user.</p>
+    <div class="eyebrow">OmniPost Studio · Effective November 2026</div>
+    <h1>Privacy Policy, Data Protection &amp; User Data Deletion</h1>
+    <p>OmniPost Studio (<code>https://omnipoststudio.com</code>) is a user-directed cross-platform publishing studio. We access, store, and transmit only the media, text, and OAuth 2.0 / AT Protocol tokens needed to publish posts explicitly initiated or scheduled by the authenticated user.</p>
 
-    <h2>1. OAuth Scopes & Platform Data</h2>
+    <h2>1. OAuth Scopes &amp; Minimum Necessary Data</h2>
     <ul>
-      <li><strong>YouTube Data API v3:</strong> <code>youtube.upload</code>, <code>youtube.readonly</code> — used exclusively to upload user-selected Shorts and long-form videos and display channel identity.</li>
-      <li><strong>Instagram, Facebook & Threads (Meta):</strong> <code>instagram_basic</code>, <code>instagram_content_publish</code>, <code>pages_manage_posts</code>, <code>threads_content_publish</code> — used to publish Reels, carousels, and text posts.</li>
-      <li><strong>TikTok Content Posting API:</strong> <code>user.info.basic</code>, <code>video.publish</code> — used to publish user-initiated videos and photo carousels.</li>
-      <li><strong>X, LinkedIn & Bluesky:</strong> used strictly to publish user-composed posts and optional first-comment replies.</li>
+      <li><strong>YouTube Data API v3:</strong> <code>https://www.googleapis.com/auth/youtube.upload</code> and <code>https://www.googleapis.com/auth/youtube.readonly</code> — used exclusively to upload user-selected Shorts and long-form videos to the user's own channel and display the connected channel title and ID.</li>
+      <li><strong>Instagram, Facebook &amp; Threads (Meta):</strong> <code>instagram_basic</code>, <code>instagram_content_publish</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>, <code>business_management</code>, <code>threads_basic</code>, <code>threads_content_publish</code> — used strictly to connect managed Pages/accounts and publish user-initiated Reels, carousels, videos, and posts.</li>
+      <li><strong>TikTok Content Posting API:</strong> <code>user.info.basic</code>, <code>video.publish</code>, <code>video.upload</code> — used to display account identity and publish user-initiated videos.</li>
+      <li><strong>X, LinkedIn &amp; Bluesky:</strong> used strictly to publish user-composed posts and optional first-comment replies.</li>
     </ul>
 
-    <h2>2. Google API Services Limited Use Disclosure</h2>
-    <p>OmniPost's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. User data and uploaded media are never sold, never used for advertising, and never used to train AI/ML models.</p>
+    <h2>2. Data Protection &amp; Security Mechanisms for Sensitive Data</h2>
+    <p>OmniPost Studio implements strict technical, cryptographic, and organizational safeguards to protect sensitive Google/YouTube API data and OAuth 2.0 credentials against unauthorized access, disclosure, alteration, or destruction:</p>
+    <ul>
+      <li><strong>Encryption in Transit (TLS 1.2 / TLS 1.3 &amp; HSTS):</strong> All network communications between user browsers, mobile clients, OmniPost Studio servers, and third-party APIs (including Google OAuth 2.0 and YouTube Data API v3) are encrypted using HTTPS (TLS 1.2 / TLS 1.3) with HTTP Strict Transport Security (HSTS) enforced across <code>omnipoststudio.com</code>.</li>
+      <li><strong>Encryption &amp; Isolation at Rest:</strong> OAuth 2.0 access tokens and refresh tokens are stored on encrypted cloud block volumes inside isolated server-side database tables, never exposed to client-side browser storage, URLs, or third-party scripts. User passwords are never stored in plaintext and are hashed using salted <code>scrypt</code> cryptographic key derivation.</li>
+      <li><strong>Strict Access Controls &amp; Workspace Isolation:</strong> Every API request is authenticated via cryptographic Bearer session tokens and scoped to the authorized workspace under strict principle-of-least-privilege access controls. Human personnel do not inspect private user OAuth tokens or unpublished media files.</li>
+      <li><strong>Token Minimization &amp; Automatic Lifecycle Hygiene:</strong> Short-lived access tokens are refreshed server-side only when executing a user-authorized publish action and are permanently purged immediately upon channel disconnection or account deletion.</li>
+    </ul>
 
-    <h2>3. Data Deletion Instructions</h2>
-    <p>Users can disconnect any social account in one click inside <strong>Accounts → Disconnect</strong>, immediately erasing stored OAuth tokens, or delete their entire OmniPost account and workspaces. Meta automated data deletion requests are handled at <code>POST /api/compliance/meta-data-deletion</code>.</p>
+    <h2>3. Google API Services Limited Use &amp; AI/ML Disclosure</h2>
+    <p>OmniPost Studio's use and transfer to any other app of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Specifically:</p>
+    <ul>
+      <li>Google/YouTube user data is used solely to provide and improve user-facing publishing features initiated by the authenticated creator.</li>
+      <li>We never sell, rent, or transfer Google user data to third parties, data brokers, or advertising platforms.</li>
+      <li>We strictly <strong>never</strong> use Google Workspace, Google Account, or YouTube API user data (including videos, captions, or channel metadata) to develop, improve, or train generalized or foundational artificial intelligence (AI) or machine learning (ML) models.</li>
+    </ul>
+
+    <h2>4. Data Retention, Revocation &amp; Deletion Instructions</h2>
+    <p>Users can disconnect any social account in one click inside <strong>Accounts → Disconnect</strong> (immediately and permanently erasing stored OAuth access and refresh tokens), revoke Google access directly at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, or delete their entire OmniPost Studio account and workspaces. Meta automated data deletion requests are handled at <code>POST /api/compliance/meta-data-deletion</code>. For privacy inquiries, contact <a href="mailto:mikey@omnipoststudio.com">mikey@omnipoststudio.com</a>.</p>
   </main>
 </body>
 </html>`;

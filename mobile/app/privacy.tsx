@@ -215,15 +215,40 @@ export default function PrivacyPolicyScreen() {
 
           <View style={[styles.section, { borderTopColor: palette.border }]}>
             <Text style={[styles.h2, { color: palette.text }]}>
-              3. Google API Services Limited Use Disclosure
+              3. Data Protection & Security Mechanisms for Sensitive Data
             </Text>
             <Text style={[styles.p, { color: palette.textSecondary }]}>
-              OmniPost’s use and transfer to any other app of information
+              OmniPost Studio implements strict technical, cryptographic, and
+              organizational safeguards to protect sensitive Google/YouTube API
+              data and OAuth 2.0 credentials:{'\n'}
+              • Encryption in Transit: All traffic between browsers, mobile
+              apps, OmniPost Studio servers, and Google/YouTube APIs is
+              encrypted via HTTPS (TLS 1.2 / TLS 1.3) with HTTP Strict Transport
+              Security (HSTS) enforced across omnipoststudio.com.{'\n'}
+              • Encryption & Isolation at Rest: OAuth 2.0 access and refresh
+              tokens are stored on encrypted cloud volumes inside isolated
+              server-side database tables and are never exposed to client-side
+              browser storage. Passwords are protected via salted scrypt key
+              derivation.{'\n'}
+              • Least-Privilege Access Controls: Requests are authenticated with
+              cryptographic Bearer tokens and isolated per workspace. Personnel
+              never inspect private user tokens or unpublished media.
+            </Text>
+          </View>
+
+          <View style={[styles.section, { borderTopColor: palette.border }]}>
+            <Text style={[styles.h2, { color: palette.text }]}>
+              4. Google API Services Limited Use & AI/ML Disclosure
+            </Text>
+            <Text style={[styles.p, { color: palette.textSecondary }]}>
+              OmniPost Studio’s use and transfer to any other app of information
               received from Google APIs adheres to the Google API Services User
               Data Policy, including the Limited Use requirements. We never sell
               user data, never use connected account data or uploaded media for
-              advertising, and never use your videos, photos, or captions to
-              train artificial intelligence or machine learning models.
+              advertising, and strictly never use Google Account, Workspace, or
+              YouTube API user data to develop, improve, or train generalized or
+              foundational artificial intelligence (AI) or machine learning (ML)
+              models.
             </Text>
             <Pressable
               onPress={() =>
@@ -239,7 +264,7 @@ export default function PrivacyPolicyScreen() {
 
           <View style={[styles.section, { borderTopColor: palette.border }]}>
             <Text style={[styles.h2, { color: palette.text }]}>
-              4. User Data Deletion & Token Revocation Instructions
+              5. User Data Deletion & Token Revocation Instructions
             </Text>
             <Text style={[styles.p, { color: palette.textSecondary }]}>
               You have complete control over your data at all times:{'\n'}
@@ -260,13 +285,14 @@ export default function PrivacyPolicyScreen() {
 
           <View style={[styles.section, { borderTopColor: palette.border }]}>
             <Text style={[styles.h2, { color: palette.text }]}>
-              5. Billing & Subprocessors
+              6. Billing & Subprocessors
             </Text>
             <Text style={[styles.p, { color: palette.textSecondary }]}>
               Paid Creator and Studio subscriptions are processed directly by
-              Stripe. OmniPost never receives or stores your credit card number.
-              For privacy or data deletion inquiries, contact
-              privacy@omnipost.app.
+              Stripe, and cloud hosting is provided by Railway Corp. (United
+              States). OmniPost Studio never receives or stores your credit card
+              number. For privacy or data deletion inquiries, contact
+              mikey@omnipoststudio.com.
             </Text>
           </View>
         </View>
