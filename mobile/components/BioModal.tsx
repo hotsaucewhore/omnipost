@@ -18,17 +18,20 @@ export function BioModal() {
   const router = useRouter();
   const {
     palette,
+    user,
     activeWorkspace,
     bioConfig,
     bioModalOpen,
     closeBioModal,
     saveBioConfig,
+    openBillingModal,
   } = useOmniPost();
 
   const [slug, setSlug] = useState('');
   const [headline, setHeadline] = useState('');
   const [bio, setBio] = useState('');
   const [theme, setTheme] = useState<'paper' | 'graphite'>('paper');
+  const [hideBranding, setHideBranding] = useState(false);
   const [links, setLinks] = useState<BioCustomLink[]>([]);
   const [newLabel, setNewLabel] = useState('');
   const [newUrl, setNewUrl] = useState('');
@@ -42,9 +45,10 @@ export function BioModal() {
     setHeadline(bioConfig.headline);
     setBio(bioConfig.bio);
     setTheme(bioConfig.theme);
+    setHideBranding(user.planTier !== 'free' && Boolean(bioConfig.hideBranding));
     setLinks(bioConfig.customLinks || []);
     setErrorMsg(null);
-  }, [bioModalOpen, bioConfig]);
+  }, [bioModalOpen, bioConfig, user.planTier]);
 
   const handleAddLink = () => {
     if (!newLabel.trim() || !newUrl.trim()) return;
@@ -74,6 +78,7 @@ export function BioModal() {
         headline,
         bio,
         theme,
+        ...(user.planTier !== 'free' ? { hideBranding } : {}),
         customLinks: links,
       });
       closeBioModal();
@@ -450,6 +455,63 @@ export function BioModal() {
                   </Pressable>
                 </View>
               </View>
+
+              {/* White-Label Branding Toggle (Creator & Studio) */}
+              <Pressable
+                onPress={() => {
+                  if (user.planTier === 'free') {
+                    closeBioModal();
+                    openBillingModal(
+                      'creator',
+                      'Upgrade to Creator ($12/mo) to remove the "Published with OmniPost Studio" badge from public Bio & Review pages.'
+                    );
+                    return;
+                  }
+                  setHideBranding((prev) => !prev);
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  paddingHorizontal: 13,
+                  paddingVertical: 11,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  backgroundColor: palette.surfaceSubtle,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '600',
+                      color: palette.text,
+                    }}
+                  >
+                    Hide &ldquo;Published with OmniPost Studio&rdquo; badge
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: palette.textSecondary }}>
+                    {user.planTier === 'free'
+                      ? 'Included on Creator ($12/mo) & Studio ($29/mo) · Tap to unlock'
+                      : 'Applies to both your /u/ bio page and client review links'}
+                  </Text>
+                </View>
+                <Ionicons
+                  name={
+                    hideBranding
+                      ? 'checkbox'
+                      : user.planTier === 'free'
+                      ? 'lock-closed-outline'
+                      : 'square-outline'
+                  }
+                  size={18}
+                  color={
+                    hideBranding ? palette.accent : palette.textSecondary
+                  }
+                />
+              </Pressable>
 
               {errorMsg && (
                 <Text style={{ fontSize: 12, color: palette.danger }}>

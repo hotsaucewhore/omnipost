@@ -125,10 +125,40 @@ export const xAdapter: PlatformAdapter = {
     }
 
     const id = tweetJson.data.id;
+    let lastTweetId: string = id;
+    let threadPostsCount = 1;
+
+    const steps = ctx.resolvedText.threadSteps ?? [];
+    for (let i = 0; i < steps.length; i++) {
+      const stepText = steps[i].trim();
+      if (!stepText) continue;
+      ctx.onProgress(
+        'processing',
+        Math.min(90, 78 + Math.round(((i + 1) / steps.length) * 12)),
+        `Publishing X thread post ${i + 2} of ${steps.length + 1}...`
+      );
+      const stepRes = await fetch('https://api.x.com/2/tweets', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ctx.account.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text: stepText.slice(0, 280),
+          reply: { in_reply_to_tweet_id: lastTweetId },
+        }),
+      });
+      const stepJson: any = await stepRes.json();
+      if (stepRes.ok && stepJson?.data?.id) {
+        lastTweetId = String(stepJson.data.id);
+        threadPostsCount++;
+      }
+    }
+
     let firstCommentPosted = false;
 
     if (ctx.resolvedText.firstComment) {
-      ctx.onProgress('processing', 92, 'Posting first-comment reply on X...');
+      ctx.onProgress('processing', 94, 'Posting first-comment reply on X...');
       const replyRes = await fetch('https://api.x.com/2/tweets', {
         method: 'POST',
         headers: {
@@ -137,7 +167,7 @@ export const xAdapter: PlatformAdapter = {
         },
         body: JSON.stringify({
           text: ctx.resolvedText.firstComment.slice(0, 280),
-          reply: { in_reply_to_tweet_id: id },
+          reply: { in_reply_to_tweet_id: lastTweetId },
         }),
       });
       if (replyRes.ok) {
@@ -149,6 +179,7 @@ export const xAdapter: PlatformAdapter = {
       externalPostId: id,
       externalUrl: `https://x.com/${ctx.account.handle.replace(/^@/, '')}/status/${id}`,
       firstCommentPosted,
+      ...(threadPostsCount > 1 ? { threadPostsCount } : {}),
     };
   },
 };

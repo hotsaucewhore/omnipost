@@ -1,16 +1,25 @@
+import './testEnv';
 import assert from 'assert';
 import {
   classifyAspectRatio,
   computeBatchSlotIsos,
+  createDefaultEdits,
   createDefaultOverrides,
+  detectReachOpportunities,
+  optimizeDraftForReach,
   recommendPlatformsForVideo,
   resolvePlatformText,
+  splitCaptionIntoThread,
+  summarizeVideoEdits,
 } from '../../shared/platforms';
 import { validateAllPlatforms } from '../../shared/validator';
 import { signTestStripeWebhookPayload } from './billing';
 import { extractUrlMetadata, parseRssOrAtomXml } from './importer';
 import { createApp, runDueScheduledTick } from './index';
-import { normalizeSubtitleToSrt } from './mediaProcessor';
+import {
+  isNonStandardVideoContainer,
+  normalizeSubtitleToSrt,
+} from './mediaProcessor';
 import { isAccountTokenExpiring } from './tokenRefresher';
 
 async function sleep(ms: number) {
@@ -1493,6 +1502,207 @@ async function runTests() {
       vaultGetRes.assets.length >= 4,
       'Default workspace should include seeded reusable Media Vault assets'
     );
+
+    console.log(
+      '24. Testing 5 Competitive Upgrades (Reach-Protector, Multi-Post Threads, .mov/Audio Normalizer, Billing Portal & Viral Badge Loop)...'
+    );
+    // 24a. Smart Reach-Protector & 1-Click Thread Auto-Splitter
+    const reachDraft = {
+      title: '',
+      caption:
+        'Shipping a major creator workflow upgrade today — read the breakdown at https://omnipoststudio.com/changelog and tell us what you build next! ' +
+        'Most cross-posting tools penalize organic reach when raw links sit inside the lead post body instead of the first reply comment, so we automated the fix.',
+      hashtags: '#creator #saas #video #indiehackers #buildinpublic #socialmedia #marketing',
+    };
+    const reachOverrides = createDefaultOverrides();
+    reachOverrides.x.enabled = true;
+    reachOverrides.linkedin.enabled = true;
+    const diag = detectReachOpportunities(reachDraft, reachOverrides, [
+      'x',
+      'linkedin',
+    ]);
+    assert.strictEqual(diag.hasOptimizations, true);
+    const optimized = optimizeDraftForReach(reachDraft, reachOverrides, [
+      'x',
+      'linkedin',
+    ]);
+    assert.ok(
+      !optimized.nextMaster.caption.includes('https://omnipoststudio.com/changelog'),
+      'External URL should be moved out of main caption'
+    );
+    assert.ok(
+      optimized.nextMaster.firstComment?.includes(
+        'https://omnipoststudio.com/changelog'
+      ),
+      'External URL should be placed in 1st comment'
+    );
+    assert.strictEqual(
+      optimized.nextMaster.hashtags.trim().split(/\s+/).length,
+      5,
+      'Hashtags should be capped to top 5 tags'
+    );
+    assert.strictEqual(optimized.nextOverrides.x.useCustomText, true);
+    assert.ok((optimized.nextOverrides.x.customCaption || '').length <= 280);
+
+    const longEssay =
+      'First paragraph about why vertical video hooks win in the first 1.5 seconds of playback.\n\n' +
+      'Second paragraph explaining how -14 LUFS loudness normalization keeps quiet lavalier mics crisp on mobile speakers.\n\n' +
+      'Third paragraph showing how native thread chaining turns one essay into a 3-part X, Threads, and Bluesky sequence.';
+    const splitRes = splitCaptionIntoThread(longEssay, 240);
+    assert.strictEqual(splitRes.threadSteps.length, 2);
+
+    // 24b. Multi-Post Thread fan-out (chained on X/Threads/Bluesky, joined on LinkedIn)
+    const threadOverrides = createDefaultOverrides();
+    for (const k of Object.keys(threadOverrides) as Array<
+      keyof typeof threadOverrides
+    >) {
+      threadOverrides[k].enabled = false;
+    }
+    threadOverrides.x.enabled = true;
+    threadOverrides.threads.enabled = true;
+    threadOverrides.bluesky.enabled = true;
+    threadOverrides.linkedin.enabled = true;
+
+    const threadCreateRes = await fetch(`${baseUrl}/api/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws_default',
+        postKind: 'text',
+        master: {
+          title: '',
+          caption: '1/ Why most social schedulers fail creators:',
+          hashtags: '#buildinpublic',
+          threadSteps: [
+            '2/ They upload raw .mov files that fail silently on Meta and TikTok.',
+            '3/ OmniPost transcodes H.264 + AAC and chains native threads automatically.',
+          ],
+        },
+        overrides: threadOverrides,
+      }),
+    });
+    assert.strictEqual(threadCreateRes.status, 201);
+    const threadCreatedJson: any = await threadCreateRes.json();
+    const threadJobId = threadCreatedJson.job.id;
+
+    let threadJobDone: any = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(150);
+      const poll: any = await (
+        await fetch(`${baseUrl}/api/jobs/${threadJobId}`)
+      ).json();
+      const statuses = Object.values(poll.job.results).map(
+        (r: any) => r.status
+      );
+      if (statuses.every((s) => s === 'published' || s === 'failed')) {
+        threadJobDone = poll.job;
+        break;
+      }
+    }
+    assert.ok(threadJobDone, 'Multi-post thread job should finish publishing');
+    assert.strictEqual(threadJobDone.results.x.status, 'published');
+    assert.strictEqual(threadJobDone.results.x.threadPostsCount, 3);
+    assert.strictEqual(threadJobDone.results.threads.threadPostsCount, 3);
+    assert.strictEqual(threadJobDone.results.bluesky.threadPostsCount, 3);
+    assert.strictEqual(threadJobDone.results.linkedin.status, 'published');
+
+    // 24c. .mov / .webm container detection & -14 LUFS audio badge
+    assert.strictEqual(
+      isNonStandardVideoContainer('/tmp/iphone_clip.MOV'),
+      true
+    );
+    assert.strictEqual(
+      isNonStandardVideoContainer('/tmp/screen_capture.webm'),
+      true
+    );
+    assert.strictEqual(
+      isNonStandardVideoContainer('/tmp/clean_h264.mp4'),
+      false
+    );
+    const audioEdits = { ...createDefaultEdits(30), normalizeAudio: true };
+    const summaryBadges = summarizeVideoEdits({
+      ...verticalShort,
+      edits: audioEdits,
+    });
+    assert.ok(
+      summaryBadges.includes('Audio -14 LUFS'),
+      'summarizeVideoEdits should surface Audio -14 LUFS badge'
+    );
+
+    // 24d. Stripe Self-Serve Billing Portal + Viral Referral Badge & Click Loop
+    const step24StripeKey = process.env.STRIPE_SECRET_KEY;
+    delete process.env.STRIPE_SECRET_KEY;
+    try {
+      const portalRes = await fetch(`${baseUrl}/api/billing/portal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnOrigin: 'https://omnipoststudio.com' }),
+      });
+      assert.strictEqual(portalRes.status, 200);
+      const portalJson: any = await portalRes.json();
+      assert.strictEqual(portalJson.mode, 'sandbox');
+      assert.ok(portalJson.message.includes('Sandbox billing'));
+    } finally {
+      if (step24StripeKey !== undefined) {
+        process.env.STRIPE_SECRET_KEY = step24StripeKey;
+      }
+    }
+
+    const adminBefore: any = await (
+      await fetch(`${baseUrl}/api/admin/overview`)
+    ).json();
+    const viralClicksBefore = Number(
+      adminBefore.overview.counts.viralReferralClicks || 0
+    );
+
+    const refClickRes: any = await (
+      await fetch(`${baseUrl}/api/referral-click`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'bio' }),
+      })
+    ).json();
+    assert.strictEqual(refClickRes.ok, true);
+    assert.strictEqual(refClickRes.totalClicks, viralClicksBefore + 1);
+
+    const adminAfter: any = await (
+      await fetch(`${baseUrl}/api/admin/overview`)
+    ).json();
+    assert.strictEqual(
+      adminAfter.overview.counts.viralReferralClicks,
+      viralClicksBefore + 1
+    );
+
+    // Upgrade default founder to Studio via seeded AGENCY30 promo so we can test hideBranding toggle on /u/:slug
+    await fetch(`${baseUrl}/api/billing/redeem-promo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'AGENCY30' }),
+    });
+    const wsBioCfg: any = await (
+      await fetch(`${baseUrl}/api/workspaces/ws_default/bio`)
+    ).json();
+    const defaultSlug = wsBioCfg.config.slug;
+
+    await fetch(`${baseUrl}/api/workspaces/ws_default/bio`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hideBranding: true }),
+    });
+    const bioHidden: any = await (
+      await fetch(`${baseUrl}/api/bio/${defaultSlug}`)
+    ).json();
+    assert.strictEqual(bioHidden.bio.showPoweredByBadge, false);
+
+    await fetch(`${baseUrl}/api/workspaces/ws_default/bio`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hideBranding: false }),
+    });
+    const bioVisible: any = await (
+      await fetch(`${baseUrl}/api/bio/${defaultSlug}`)
+    ).json();
+    assert.strictEqual(bioVisible.bio.showPoweredByBadge, true);
 
     console.log('✅ All OmniPost validation & server integration tests passed!');
   } finally {

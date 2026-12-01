@@ -56,5 +56,6 @@ export interface PlatformAdapter {
     externalPostId: string;
     externalUrl: string;
     firstCommentPosted?: boolean;
+    threadPostsCount?: number;
   }>;
 }

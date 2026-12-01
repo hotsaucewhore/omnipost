@@ -395,6 +395,28 @@ export async function checkoutPlanApi(params: {
   }
 }
 
+export async function openBillingPortalApi(): Promise<{
+  mode: 'stripe' | 'sandbox';
+  portalUrl?: string;
+  message?: string;
+}> {
+  const returnUrl =
+    Platform.OS === 'web' && typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://omnipoststudio.com';
+
+  const res = await fetch(`${SERVER_BASE_URL}/api/billing/portal`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ returnUrl }),
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not open billing portal.');
+  }
+  return json;
+}
+
 // --- WORKSPACES ---
 export interface WorkspacesResponse {
   workspaces: BrandWorkspace[];
@@ -1400,6 +1422,7 @@ export async function updateWorkspaceBioConfigApi(
     headline?: string;
     bio?: string;
     theme?: 'paper' | 'graphite';
+    hideBranding?: boolean;
     customLinks?: Array<{
       id?: string;
       label: string;
@@ -1418,10 +1441,34 @@ export async function updateWorkspaceBioConfigApi(
     }
   );
   const json = await res.json();
+  if (res.status === 402) {
+    throw new PlanLimitError(
+      json.error || 'Removing the OmniPost Studio badge requires Creator ($12/mo).',
+      json.requiredTier || 'creator'
+    );
+  }
   if (!res.ok) {
     throw new Error(json.error || 'Could not save Link-in-Bio page.');
   }
   return json.config;
+}
+
+export async function recordReferralClickApi(
+  source: 'bio' | 'review' = 'bio'
+): Promise<{ ok: boolean; totalClicks: number; url: string }> {
+  try {
+    const res = await fetch(`${SERVER_BASE_URL}/api/referral-click`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source }),
+    });
+    if (!res.ok) {
+      return { ok: true, totalClicks: 0, url: 'https://omnipoststudio.com' };
+    }
+    return await res.json();
+  } catch {
+    return { ok: true, totalClicks: 0, url: 'https://omnipoststudio.com' };
+  }
 }
 
 export async function fetchPublicBioPageApi(

@@ -377,6 +377,61 @@ export function VideoPreviewCard({
             color={palette.textMuted}
           />
         </View>
+
+        {/* Chained Thread Continuation Preview (X, Threads, Bluesky) */}
+        {resolved.threadSteps && resolved.threadSteps.length > 0 && (
+          <View
+            style={{
+              marginTop: 10,
+              paddingTop: 10,
+              borderTopWidth: 1,
+              borderTopColor: palette.border,
+              gap: 8,
+            }}
+          >
+            {resolved.threadSteps.map((stepBody, idx) => (
+              <View
+                key={`preview_thread_${idx}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'stretch',
+                  gap: 9,
+                }}
+              >
+                <View style={{ alignItems: 'center', width: 18 }}>
+                  <View
+                    style={{
+                      width: 1.5,
+                      flex: 1,
+                      backgroundColor: palette.borderStrong,
+                    }}
+                  />
+                </View>
+                <View style={{ flex: 1, paddingBottom: 4 }}>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '600',
+                      color: palette.textMuted,
+                      marginBottom: 2,
+                    }}
+                  >
+                    {handle} · Reply {idx + 2}/{resolved.threadSteps!.length + 1}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18.5,
+                      color: palette.text,
+                    }}
+                  >
+                    {stepBody}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
     );
   };

@@ -3,6 +3,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,8 +27,17 @@ import { PLATFORM_ICONS } from '../../constants/theme';
 import { useOmniPost } from '../../context/OmniPostContext';
 import {
   fetchPublicReviewApi,
+  recordReferralClickApi,
   submitPublicReviewDecisionApi,
 } from '../../lib/api';
+
+function openExternalUrl(url: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  void Linking.openURL(url);
+}
 
 export default function ClientReviewPortalScreen() {
   const router = useRouter();
@@ -367,6 +378,44 @@ export default function ClientReviewPortalScreen() {
                     </View>
                   ) : null}
 
+                  {review.job.master.threadSteps &&
+                  review.job.master.threadSteps.length > 0 ? (
+                    <View style={{ marginTop: 8, gap: 6 }}>
+                      <Text
+                        style={[styles.microLabel, { color: palette.textMuted }]}
+                      >
+                        Thread continuation ({review.job.master.threadSteps.length + 1} posts)
+                      </Text>
+                      {review.job.master.threadSteps.map((stepText, idx) => (
+                        <View
+                          key={`rev_thread_${idx}`}
+                          style={{
+                            paddingHorizontal: 11,
+                            paddingVertical: 8,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            backgroundColor: palette.surfaceSubtle,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: '600',
+                              color: palette.textMuted,
+                              marginBottom: 2,
+                            }}
+                          >
+                            Post {idx + 2}
+                          </Text>
+                          <Text style={[styles.bodyCopy, { color: palette.text }]}>
+                            {stepText}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+
                   {review.job.master.firstComment ? (
                     <View
                       style={[
@@ -581,6 +630,50 @@ export default function ClientReviewPortalScreen() {
               </View>
             </View>
           </View>
+
+          {review.showPoweredByBadge !== false && (
+            <View
+              style={{
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingTop: 22,
+                paddingBottom: 8,
+              }}
+            >
+              <Pressable
+                onPress={() => {
+                  openExternalUrl('https://omnipoststudio.com');
+                  void recordReferralClickApi('review');
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 7,
+                  paddingHorizontal: 13,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  backgroundColor: palette.surface,
+                }}
+              >
+                <View
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: palette.accent,
+                  }}
+                />
+                <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+                  Published with{' '}
+                  <Text style={{ fontWeight: '700', color: palette.text }}>
+                    OmniPost Studio ↗
+                  </Text>
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </ScrollView>
       )}
     </SafeAreaView>

@@ -75,7 +75,8 @@ export interface StoredUserRecord extends AuthUser {
 }
 
 const DATA_DIR = path.resolve(__dirname, '../data');
-const SQLITE_FILE = path.join(DATA_DIR, 'omnipost.sqlite');
+const SQLITE_FILE =
+  process.env.OMNIPOST_DB_PATH?.trim() || path.join(DATA_DIR, 'omnipost.sqlite');
 const LEGACY_JSON_FILE = path.join(DATA_DIR, 'db.json');
 const MIGRATED_JSON_BACKUP = path.join(DATA_DIR, 'db.legacy.migrated.json');
 
@@ -243,6 +244,12 @@ class SqliteStore {
   constructor() {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (SQLITE_FILE !== ':memory:') {
+      const targetDir = path.dirname(SQLITE_FILE);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
     }
 
     this.db = new DatabaseSync(SQLITE_FILE);
@@ -1979,6 +1986,7 @@ class SqliteStore {
       workspaceName: ws?.name || 'Brand Studio',
       workspaceColor: ws?.accentColor || WORKSPACE_COLORS[0],
       accounts,
+      showPoweredByBadge: this.shouldShowPoweredByBadge(wsId),
       job: {
         id: job.id,
         createdAt: job.createdAt,
@@ -2230,6 +2238,35 @@ class SqliteStore {
     return created;
   }
 
+  shouldShowPoweredByBadge(workspaceId: string = DEFAULT_WORKSPACE_ID): boolean {
+    const ws = this.getWorkspaceById(workspaceId);
+    const owner = ws?.ownerUserId
+      ? this.getUserById(ws.ownerUserId)
+      : this.getDefaultUser();
+    if (!owner || owner.planTier === 'free') {
+      return true;
+    }
+    const cfg = this.getBioPageConfig(workspaceId);
+    return !Boolean(cfg.hideBranding);
+  }
+
+  getViralReferralClicks(): number {
+    const row = this.db
+      .prepare("SELECT value FROM meta WHERE key = 'viral_referral_clicks'")
+      .get() as { value: string } | undefined;
+    return Number(row?.value || 0);
+  }
+
+  incrementViralReferralClicks(): number {
+    const next = this.getViralReferralClicks() + 1;
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('viral_referral_clicks', ?)"
+      )
+      .run(String(next));
+    return next;
+  }
+
   updateBioPageConfig(
     workspaceId: string,
     patch: {
@@ -2237,6 +2274,7 @@ class SqliteStore {
       headline?: string;
       bio?: string;
       theme?: 'paper' | 'graphite';
+      hideBranding?: boolean;
       customLinks?: Array<{ id?: string; label: string; url: string; clicks?: number }>;
       postLinkUrls?: Record<string, string>;
     }
@@ -2299,6 +2337,10 @@ class SqliteStore {
         patch.theme === 'paper' || patch.theme === 'graphite'
           ? patch.theme
           : current.theme,
+      hideBranding:
+        patch.hideBranding !== undefined
+          ? Boolean(patch.hideBranding)
+          : current.hideBranding,
       customLinks: nextLinks,
       postLinkUrls:
         patch.postLinkUrls !== undefined
@@ -2396,6 +2438,7 @@ class SqliteStore {
       config,
       accounts,
       posts: posts.slice(0, 18),
+      showPoweredByBadge: this.shouldShowPoweredByBadge(row.workspace_id),
     };
   }
 
@@ -2887,6 +2930,7 @@ class SqliteStore {
         scheduledJobs,
         publishedJobs,
         failedJobs,
+        viralReferralClicks: this.getViralReferralClicks(),
       },
       users,
       promoCodes: this.getPromoCodes(),

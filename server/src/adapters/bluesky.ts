@@ -125,10 +125,55 @@ export const blueskyAdapter: PlatformAdapter = {
     }
 
     const rkey = String(recJson.uri).split('/').pop() || '';
+    const rootRef = { uri: String(recJson.uri), cid: String(recJson.cid || '') };
+    let parentRef = rootRef;
+    let threadPostsCount = 1;
+
+    const steps = ctx.resolvedText.threadSteps ?? [];
+    if (rootRef.cid && steps.length > 0) {
+      for (let i = 0; i < steps.length; i++) {
+        const stepText = steps[i].trim();
+        if (!stepText) continue;
+        ctx.onProgress(
+          'processing',
+          Math.min(92, 82 + Math.round(((i + 1) / steps.length) * 10)),
+          `Publishing Bluesky thread post ${i + 2} of ${steps.length + 1}...`
+        );
+        const stepRes = await fetch(
+          'https://bsky.social/xrpc/com.atproto.repo.createRecord',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessJwt}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              repo: did,
+              collection: 'app.bsky.feed.post',
+              record: {
+                $type: 'app.bsky.feed.post',
+                text: stepText.slice(0, 300),
+                createdAt: new Date().toISOString(),
+                reply: {
+                  root: rootRef,
+                  parent: parentRef,
+                },
+              },
+            }),
+          }
+        );
+        const stepJson: any = await stepRes.json();
+        if (stepRes.ok && stepJson?.uri && stepJson?.cid) {
+          parentRef = { uri: String(stepJson.uri), cid: String(stepJson.cid) };
+          threadPostsCount++;
+        }
+      }
+    }
+
     let firstCommentPosted = false;
 
-    if (ctx.resolvedText.firstComment && recJson.cid) {
-      ctx.onProgress('processing', 92, 'Posting first-comment reply on Bluesky...');
+    if (ctx.resolvedText.firstComment && rootRef.cid) {
+      ctx.onProgress('processing', 94, 'Posting first-comment reply on Bluesky...');
       const replyRes = await fetch(
         'https://bsky.social/xrpc/com.atproto.repo.createRecord',
         {
@@ -145,8 +190,8 @@ export const blueskyAdapter: PlatformAdapter = {
               text: ctx.resolvedText.firstComment.slice(0, 300),
               createdAt: new Date().toISOString(),
               reply: {
-                root: { uri: recJson.uri, cid: recJson.cid },
-                parent: { uri: recJson.uri, cid: recJson.cid },
+                root: rootRef,
+                parent: parentRef,
               },
             },
           }),
@@ -161,6 +206,7 @@ export const blueskyAdapter: PlatformAdapter = {
       externalPostId: String(recJson.uri),
       externalUrl: `https://bsky.app/profile/${handle}/post/${rkey}`,
       firstCommentPosted,
+      ...(threadPostsCount > 1 ? { threadPostsCount } : {}),
     };
   },
 };

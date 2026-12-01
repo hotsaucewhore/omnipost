@@ -12,14 +12,18 @@ import {
 import {
   ContentPreset,
   detectPostKind,
+  detectReachOpportunities,
   MasterDraft,
+  MAX_THREAD_STEPS,
   mergeHashtagStrings,
+  optimizeDraftForReach,
   PhotoAssetMeta,
   PLATFORM_ORDER,
   PLATFORM_SPECS,
   PlatformId,
   PlatformOverride,
   resolvePlatformText,
+  splitCaptionIntoThread,
   VideoAssetMeta,
 } from '../../shared/platforms';
 import { PlatformValidationSummary } from '../../shared/validator';
@@ -54,8 +58,80 @@ export function PlatformTweaker({
   const { palette, presets } = useOmniPost();
   const [showFirstComment, setShowFirstComment] = useState(false);
   const [presetsModalOpen, setPresetsModalOpen] = useState(false);
+  const [reachFeedback, setReachFeedback] = useState<string | null>(null);
   const postKind = detectPostKind(video, photos);
   const enabledPlatforms = PLATFORM_ORDER.filter((id) => overrides[id]?.enabled);
+
+  const reachDiag = detectReachOpportunities(master, overrides, enabledPlatforms);
+  const threadSteps = master.threadSteps ?? [];
+
+  const handleOptimizeForReach = () => {
+    const { nextMaster, nextOverrides, actionsApplied } = optimizeDraftForReach(
+      master,
+      overrides,
+      enabledPlatforms
+    );
+    if (nextMaster.firstComment) {
+      setShowFirstComment(true);
+    }
+    onChangeMaster(nextMaster);
+    for (const pid of PLATFORM_ORDER) {
+      if (nextOverrides[pid] !== overrides[pid]) {
+        onUpdateOverride(pid, nextOverrides[pid]);
+      }
+    }
+    if (actionsApplied.length > 0) {
+      setReachFeedback(actionsApplied.join(' · '));
+      setTimeout(() => setReachFeedback(null), 4500);
+    }
+  };
+
+  const handleSplitIntoThread = () => {
+    const { leadCaption, threadSteps: generated } = splitCaptionIntoThread(
+      master.caption,
+      268
+    );
+    if (generated.length === 0) return;
+    onChangeMaster({
+      ...master,
+      caption: leadCaption,
+      threadSteps: generated,
+    });
+    setReachFeedback(`Split into ${generated.length + 1}-post thread`);
+    setTimeout(() => setReachFeedback(null), 4000);
+  };
+
+  const handleAddThreadStep = () => {
+    if (threadSteps.length >= MAX_THREAD_STEPS) return;
+    onChangeMaster({
+      ...master,
+      threadSteps: [...threadSteps, ''],
+    });
+  };
+
+  const handleUpdateThreadStep = (idx: number, val: string) => {
+    const next = [...threadSteps];
+    next[idx] = val;
+    onChangeMaster({ ...master, threadSteps: next });
+  };
+
+  const handleRemoveThreadStep = (idx: number) => {
+    const next = threadSteps.filter((_, i) => i !== idx);
+    onChangeMaster({
+      ...master,
+      threadSteps: next.length > 0 ? next : undefined,
+    });
+  };
+
+  const handleMoveThreadStep = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= threadSteps.length) return;
+    const next = [...threadSteps];
+    const tmp = next[idx];
+    next[idx] = next[target];
+    next[target] = tmp;
+    onChangeMaster({ ...master, threadSteps: next });
+  };
 
   const isFirstCommentOpen =
     showFirstComment || Boolean(master.firstComment && master.firstComment.length > 0);
@@ -166,6 +242,232 @@ export function PlatformTweaker({
         onChangeText={(caption) => onChangeMaster({ ...master, caption })}
       />
 
+      {/* Smart Reach-Protector & 1-Click Thread Splitter */}
+      {(reachDiag.hasOptimizations || reachDiag.canSplitToThread || reachFeedback) && (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            paddingVertical: 9,
+            paddingHorizontal: 11,
+            marginBottom: 8,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: palette.border,
+            backgroundColor: palette.surfaceSubtle,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 180 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '600',
+                color: reachFeedback ? palette.success : palette.text,
+              }}
+            >
+              {reachFeedback
+                ? `Applied: ${reachFeedback}`
+                : reachDiag.reasons[0] || 'Long essay — split into a multi-post thread'}
+            </Text>
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {reachDiag.canSplitToThread && (
+              <Pressable
+                onPress={handleSplitIntoThread}
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 4.5,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: palette.borderStrong,
+                  backgroundColor: palette.surface,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: palette.text }}>
+                  Split into thread
+                </Text>
+              </Pressable>
+            )}
+
+            {reachDiag.hasOptimizations && (
+              <Pressable
+                onPress={handleOptimizeForReach}
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 4.5,
+                  borderRadius: 6,
+                  backgroundColor: palette.ctaBg,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: palette.ctaText }}>
+                  Optimize for reach
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Multi-Post Thread Builder (X, Threads & Bluesky native chaining) */}
+      {threadSteps.length > 0 && (
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: palette.border,
+            paddingVertical: 10,
+            gap: 9,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: '600', color: palette.text }}>
+              Thread continuation ({threadSteps.length + 1} posts total)
+            </Text>
+            <Text style={{ fontSize: 11.5, color: palette.textMuted }}>
+              Chained on X, Threads & Bluesky · Joined elsewhere
+            </Text>
+          </View>
+
+          {threadSteps.map((stepText, idx) => {
+            const over280 = stepText.length > 280;
+            return (
+              <View
+                key={`thread_step_${idx}`}
+                style={{
+                  borderWidth: 1,
+                  borderColor: over280 ? palette.danger : palette.border,
+                  backgroundColor: palette.surfaceSubtle,
+                  borderRadius: 8,
+                  paddingHorizontal: 11,
+                  paddingVertical: 8,
+                  gap: 6,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: '600',
+                      color: palette.textSecondary,
+                    }}
+                  >
+                    Post {idx + 2}
+                  </Text>
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: over280 ? palette.danger : palette.textMuted,
+                      }}
+                    >
+                      {stepText.length}/280
+                    </Text>
+
+                    {threadSteps.length > 1 && (
+                      <>
+                        <Pressable
+                          disabled={idx === 0}
+                          onPress={() => handleMoveThreadStep(idx, -1)}
+                          style={{ opacity: idx === 0 ? 0.3 : 1 }}
+                        >
+                          <Ionicons
+                            name="arrow-up"
+                            size={13}
+                            color={palette.textSecondary}
+                          />
+                        </Pressable>
+                        <Pressable
+                          disabled={idx === threadSteps.length - 1}
+                          onPress={() => handleMoveThreadStep(idx, 1)}
+                          style={{
+                            opacity: idx === threadSteps.length - 1 ? 0.3 : 1,
+                          }}
+                        >
+                          <Ionicons
+                            name="arrow-down"
+                            size={13}
+                            color={palette.textSecondary}
+                          />
+                        </Pressable>
+                      </>
+                    )}
+
+                    <Pressable onPress={() => handleRemoveThreadStep(idx)}>
+                      <Ionicons
+                        name="close"
+                        size={14}
+                        color={palette.textMuted}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+
+                <TextInput
+                  style={{
+                    color: palette.text,
+                    fontSize: 13.5,
+                    lineHeight: 19,
+                    minHeight: 46,
+                    textAlignVertical: 'top',
+                  }}
+                  multiline
+                  placeholder={`Continue thread (post #${idx + 2})...`}
+                  placeholderTextColor={palette.textMuted}
+                  value={stepText}
+                  onChangeText={(val) => handleUpdateThreadStep(idx, val)}
+                />
+              </View>
+            );
+          })}
+
+          {threadSteps.length < MAX_THREAD_STEPS && (
+            <Pressable
+              onPress={handleAddThreadStep}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                alignSelf: 'flex-start',
+                paddingVertical: 3,
+              }}
+            >
+              <Ionicons
+                name="add-circle-outline"
+                size={15}
+                color={palette.text}
+              />
+              <Text
+                style={{ fontSize: 12.5, fontWeight: '600', color: palette.text }}
+              >
+                Add post #{threadSteps.length + 2}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
       <View
         style={[styles.tagsRow, { borderTopColor: palette.border }]}
       >
@@ -179,29 +481,60 @@ export function PlatformTweaker({
         />
       </View>
 
-      {/* Tucked-Away Auto First-Comment / Reply Field */}
+      {/* Tucked-Away Auto First-Comment / Reply + Thread Starter */}
       <View
         style={[styles.firstCommentArea, { borderTopColor: palette.border }]}
       >
         {!isFirstCommentOpen ? (
-          <Pressable
-            onPress={() => setShowFirstComment(true)}
-            style={styles.addFirstCommentBtn}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+            }}
           >
-            <Ionicons
-              name="chatbubble-ellipses-outline"
-              size={14}
-              color={palette.textSecondary}
-            />
-            <Text
-              style={[
-                styles.addFirstCommentText,
-                { color: palette.textSecondary },
-              ]}
+            <Pressable
+              onPress={() => setShowFirstComment(true)}
+              style={styles.addFirstCommentBtn}
             >
-              Add auto first-comment / reply (keep links out of main post)
-            </Text>
-          </Pressable>
+              <Ionicons
+                name="chatbubble-ellipses-outline"
+                size={14}
+                color={palette.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.addFirstCommentText,
+                  { color: palette.textSecondary },
+                ]}
+              >
+                Add auto first-comment / reply
+              </Text>
+            </Pressable>
+
+            {threadSteps.length === 0 && (
+              <Pressable
+                onPress={handleAddThreadStep}
+                style={styles.addFirstCommentBtn}
+              >
+                <Ionicons
+                  name="git-commit-outline"
+                  size={14}
+                  color={palette.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.addFirstCommentText,
+                    { color: palette.textSecondary },
+                  ]}
+                >
+                  + Add thread post (X, Threads & Bluesky)
+                </Text>
+              </Pressable>
+            )}
+          </View>
         ) : (
           <View style={styles.firstCommentExpanded}>
             <View style={styles.firstCommentHead}>

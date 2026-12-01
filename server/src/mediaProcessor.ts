@@ -61,6 +61,29 @@ function buildFfmpegSubtitlesFilter(srtFilePath: string): string {
   return `subtitles='${escaped}':force_style='FontName=Arial,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00181816,BorderStyle=1,Outline=2,Shadow=0,MarginV=36'`;
 }
 
+export function isNonStandardVideoContainer(
+  fileNameOrPath?: string,
+  mimeType?: string
+): boolean {
+  const ext = path.extname(fileNameOrPath || '').toLowerCase();
+  if (
+    ext === '.mov' ||
+    ext === '.webm' ||
+    ext === '.mkv' ||
+    ext === '.avi' ||
+    ext === '.3gp'
+  ) {
+    return true;
+  }
+  const mime = (mimeType || '').toLowerCase();
+  return (
+    mime === 'video/quicktime' ||
+    mime === 'video/webm' ||
+    mime === 'video/x-matroska' ||
+    mime === 'video/x-msvideo'
+  );
+}
+
 export async function prepareMediaVariants(
   jobId: string,
   sourceVideoPath: string | undefined,
@@ -69,8 +92,7 @@ export async function prepareMediaVariants(
   enabledPlatforms: PlatformId[],
   uploadDir: string
 ): Promise<PreparedJobMedia> {
-  const edits = videoMeta.edits;
-  if (!sourceVideoPath || !fs.existsSync(sourceVideoPath) || !edits) {
+  if (!sourceVideoPath || !fs.existsSync(sourceVideoPath)) {
     return {
       defaultVideoPath: sourceVideoPath,
       extractedThumbnailPath: existingThumbPath,
@@ -85,16 +107,71 @@ export async function prepareMediaVariants(
     };
   }
 
+  const needsCodecNormalize =
+    isNonStandardVideoContainer(sourceVideoPath, videoMeta.mimeType) ||
+    isNonStandardVideoContainer(videoMeta.fileName, videoMeta.mimeType);
+
+  const edits = videoMeta.edits;
+  if (!edits && !needsCodecNormalize) {
+    return {
+      defaultVideoPath: sourceVideoPath,
+      extractedThumbnailPath: existingThumbPath,
+    };
+  }
+
+  // If no explicit edits were opened, still auto-normalize .mov / .webm / HDR 10-bit containers to universal H.264 MP4
+  if (!edits && needsCodecNormalize) {
+    const normOut = path.join(uploadDir, `${jobId}_normalized.mp4`);
+    try {
+      await execFileAsync(ffmpegBin, [
+        '-y',
+        '-i',
+        sourceVideoPath,
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '23',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '160k',
+        '-movflags',
+        '+faststart',
+        normOut,
+      ]);
+      if (fs.existsSync(normOut)) {
+        return {
+          defaultVideoPath: normOut,
+          extractedThumbnailPath: existingThumbPath,
+        };
+      }
+    } catch {
+      // Fall back to original file if synthetic test file cannot be transcoded
+    }
+    return {
+      defaultVideoPath: sourceVideoPath,
+      extractedThumbnailPath: existingThumbPath,
+    };
+  }
+
+  const activeEdits = edits!;
   let extractedThumbnailPath = existingThumbPath;
 
   // 1. Extract cover frame if coverTimestampSec is set and no separate image file was uploaded
-  if (!extractedThumbnailPath && typeof edits.coverTimestampSec === 'number') {
+  if (
+    !extractedThumbnailPath &&
+    typeof activeEdits.coverTimestampSec === 'number'
+  ) {
     const thumbOut = path.join(uploadDir, `${jobId}_cover.jpg`);
     try {
       await execFileAsync(ffmpegBin, [
         '-y',
         '-ss',
-        String(Math.max(0, edits.coverTimestampSec)),
+        String(Math.max(0, activeEdits.coverTimestampSec)),
         '-i',
         sourceVideoPath,
         '-frames:v',
@@ -112,30 +189,32 @@ export async function prepareMediaVariants(
   }
 
   const isTrimmed =
-    edits.trimStartSec > 0 ||
-    Math.abs(edits.trimEndSec - videoMeta.durationSec) >= 0.5;
+    activeEdits.trimStartSec > 0 ||
+    Math.abs(activeEdits.trimEndSec - videoMeta.durationSec) >= 0.5;
   const trimArgs = isTrimmed
     ? [
         '-ss',
-        String(Math.max(0, edits.trimStartSec)),
+        String(Math.max(0, activeEdits.trimStartSec)),
         '-to',
-        String(Math.max(edits.trimStartSec + 0.5, edits.trimEndSec)),
+        String(
+          Math.max(activeEdits.trimStartSec + 0.5, activeEdits.trimEndSec)
+        ),
       ]
     : [];
 
   const needsVerticalCrop =
-    edits.reframeMode === 'vertical_crop' ||
-    (edits.reframeMode === 'smart_hybrid' &&
+    activeEdits.reframeMode === 'vertical_crop' ||
+    (activeEdits.reframeMode === 'smart_hybrid' &&
       enabledPlatforms.some(
         (p) =>
           p === 'tiktok' || p === 'instagram_reels' || p === 'youtube_shorts'
       ));
 
-  const needsVerticalBlur = edits.reframeMode === 'vertical_blur';
+  const needsVerticalBlur = activeEdits.reframeMode === 'vertical_blur';
 
   const needsOriginalVariant =
-    edits.reframeMode === 'original' ||
-    (edits.reframeMode === 'smart_hybrid' &&
+    activeEdits.reframeMode === 'original' ||
+    (activeEdits.reframeMode === 'smart_hybrid' &&
       enabledPlatforms.some(
         (p) => p === 'youtube_long' || p === 'facebook_video'
       ));
@@ -144,8 +223,8 @@ export async function prepareMediaVariants(
   let verticalVideoPath: string | undefined;
 
   let subtitleFilter: string | null = null;
-  if (edits.burnSubtitles && edits.subtitleContent?.trim()) {
-    const srtBody = normalizeSubtitleToSrt(edits.subtitleContent);
+  if (activeEdits.burnSubtitles && activeEdits.subtitleContent?.trim()) {
+    const srtBody = normalizeSubtitleToSrt(activeEdits.subtitleContent);
     if (srtBody) {
       const srtPath = path.join(uploadDir, `${jobId}_captions.srt`);
       fs.writeFileSync(srtPath, srtBody, 'utf-8');
@@ -153,28 +232,64 @@ export async function prepareMediaVariants(
     }
   }
 
-  // 2. Render trimmed / subtitled original-aspect file if needed
-  if (needsOriginalVariant && (isTrimmed || Boolean(subtitleFilter))) {
+  const wantsAudioNorm = Boolean(activeEdits.normalizeAudio);
+  const audioFilterArgs = wantsAudioNorm
+    ? ['-af', 'loudnorm=I=-14:TP=-1.5:LRA=11']
+    : [];
+
+  const runFfmpegWithSilentFallback = async (
+    baseArgsWithoutAf: string[],
+    outFile: string
+  ) => {
+    if (audioFilterArgs.length > 0) {
+      try {
+        await execFileAsync(ffmpegBin, [
+          ...baseArgsWithoutAf,
+          ...audioFilterArgs,
+          outFile,
+        ]);
+        if (fs.existsSync(outFile)) return;
+      } catch {
+        // Retry without -af if source clip has no audio stream
+      }
+    }
+    await execFileAsync(ffmpegBin, [...baseArgsWithoutAf, outFile]);
+  };
+
+  // 2. Render trimmed / subtitled / normalized original-aspect file if needed
+  if (
+    needsOriginalVariant &&
+    (isTrimmed ||
+      Boolean(subtitleFilter) ||
+      wantsAudioNorm ||
+      needsCodecNormalize)
+  ) {
     const trimmedOut = path.join(uploadDir, `${jobId}_trimmed.mp4`);
     try {
-      await execFileAsync(ffmpegBin, [
-        '-y',
-        ...trimArgs,
-        '-i',
-        sourceVideoPath,
-        ...(subtitleFilter ? ['-vf', subtitleFilter] : []),
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '23',
-        '-c:a',
-        'aac',
-        '-movflags',
-        '+faststart',
-        trimmedOut,
-      ]);
+      await runFfmpegWithSilentFallback(
+        [
+          '-y',
+          ...trimArgs,
+          '-i',
+          sourceVideoPath,
+          ...(subtitleFilter ? ['-vf', subtitleFilter] : []),
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '23',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '160k',
+          '-movflags',
+          '+faststart',
+        ],
+        trimmedOut
+      );
       if (fs.existsSync(trimmedOut)) {
         defaultVideoPath = trimmedOut;
       }
@@ -186,34 +301,43 @@ export async function prepareMediaVariants(
   // 3. Render 9:16 vertical crop variant if needed
   if (needsVerticalCrop) {
     const cropOut = path.join(uploadDir, `${jobId}_9x16_crop.mp4`);
-    const focusRatio = Math.min(1, Math.max(0, (edits.cropFocusX ?? 50) / 100));
+    const focusRatio = Math.min(
+      1,
+      Math.max(0, (activeEdits.cropFocusX ?? 50) / 100)
+    );
     const baseVf = `crop=min(iw\\,ih*9/16):ih:(iw-min(iw\\,ih*9/16))*${focusRatio.toFixed(
       3
     )}:0,scale=1080:1920`;
     const vf = subtitleFilter ? `${baseVf},${subtitleFilter}` : baseVf;
     try {
-      await execFileAsync(ffmpegBin, [
-        '-y',
-        ...trimArgs,
-        '-i',
-        sourceVideoPath,
-        '-vf',
-        vf,
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '23',
-        '-c:a',
-        'aac',
-        '-movflags',
-        '+faststart',
-        cropOut,
-      ]);
+      await runFfmpegWithSilentFallback(
+        [
+          '-y',
+          ...trimArgs,
+          '-i',
+          sourceVideoPath,
+          '-vf',
+          vf,
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '23',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '160k',
+          '-movflags',
+          '+faststart',
+        ],
+        cropOut
+      );
       if (fs.existsSync(cropOut)) {
         verticalVideoPath = cropOut;
-        if (edits.reframeMode === 'vertical_crop') {
+        if (activeEdits.reframeMode === 'vertical_crop') {
           defaultVideoPath = cropOut;
         }
       }
@@ -231,29 +355,35 @@ export async function prepareMediaVariants(
       '[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fg2];' +
       '[bg2][fg2]overlay=(W-w)/2:(H-h)/2[v]';
     try {
-      await execFileAsync(ffmpegBin, [
-        '-y',
-        ...trimArgs,
-        '-i',
-        sourceVideoPath,
-        '-filter_complex',
-        filterComplex,
-        '-map',
-        '[v]',
-        '-map',
-        '0:a?',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '23',
-        '-c:a',
-        'aac',
-        '-movflags',
-        '+faststart',
-        blurOut,
-      ]);
+      await runFfmpegWithSilentFallback(
+        [
+          '-y',
+          ...trimArgs,
+          '-i',
+          sourceVideoPath,
+          '-filter_complex',
+          filterComplex,
+          '-map',
+          '[v]',
+          '-map',
+          '0:a?',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '23',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '160k',
+          '-movflags',
+          '+faststart',
+        ],
+        blurOut
+      );
       if (fs.existsSync(blurOut)) {
         verticalVideoPath = blurOut;
         defaultVideoPath = blurOut;

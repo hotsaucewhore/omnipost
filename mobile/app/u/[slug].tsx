@@ -18,7 +18,11 @@ import {
   DARK_PALETTE,
   LIGHT_PALETTE,
 } from '../../constants/theme';
-import { fetchPublicBioPageApi, recordBioClickApi } from '../../lib/api';
+import {
+  fetchPublicBioPageApi,
+  recordBioClickApi,
+  recordReferralClickApi,
+} from '../../lib/api';
 
 function openExternalUrl(url: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -351,18 +355,38 @@ export default function PublicBioPageScreen() {
           </View>
         )}
 
-        {/* Quiet Editorial Footer */}
-        <View style={styles.footerRow}>
-          <View
-            style={[styles.footerDot, { backgroundColor: palette.accent }]}
-          />
-          <Text style={{ fontSize: 12, color: palette.textMuted }}>
-            Published with{' '}
-            <Text style={{ fontWeight: '700', color: palette.textSecondary }}>
-              omnipost
-            </Text>
-          </Text>
-        </View>
+        {/* Quiet Editorial Viral Referral Footer */}
+        {data.showPoweredByBadge !== false && (
+          <View style={styles.footerRow}>
+            <Pressable
+              onPress={() => {
+                openExternalUrl('https://omnipoststudio.com');
+                void recordReferralClickApi('bio');
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 7,
+                paddingHorizontal: 13,
+                paddingVertical: 7,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: palette.border,
+                backgroundColor: palette.surface,
+              }}
+            >
+              <View
+                style={[styles.footerDot, { backgroundColor: palette.accent }]}
+              />
+              <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+                Published with{' '}
+                <Text style={{ fontWeight: '700', color: palette.text }}>
+                  OmniPost Studio ↗
+                </Text>
+              </Text>
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

@@ -19,6 +19,7 @@ import {
   JobLifecycle,
   MasterDraft,
   MAX_CAROUSEL_PHOTOS,
+  MAX_THREAD_STEPS,
   PhotoAssetMeta,
   PlanTierId,
   PLATFORM_ORDER,
@@ -37,6 +38,7 @@ import { ADAPTER_REGISTRY } from './adapters';
 import { runSandboxPublish } from './adapters/sandbox';
 import { generateInitialPostMetrics } from './analytics';
 import {
+  createStripeBillingPortalSession,
   createStripeCheckoutSession,
   isStripeLiveConfigured,
   verifyStripeCheckoutSession,
@@ -50,7 +52,11 @@ import {
 import { fetchAndExtractRss, fetchAndExtractUrl } from './importer';
 import { buildLaunchReadinessReport } from './launchCheck';
 import { isResendConfigured, sendTransactionalEmail } from './mailer';
-import { pickVariantForPlatform, prepareMediaVariants } from './mediaProcessor';
+import {
+  isNonStandardVideoContainer,
+  pickVariantForPlatform,
+  prepareMediaVariants,
+} from './mediaProcessor';
 import { store } from './store';
 
 dotenv.config();
@@ -157,6 +163,7 @@ async function executePlatformPublish(jobId: string, platformId: PlatformId) {
       : await runSandboxPublish(ctx);
 
     const firstCommentPosted = Boolean(outcome.firstCommentPosted);
+    const threadPostsCount = outcome.threadPostsCount;
     const initialMetrics = generateInitialPostMetrics({
       jobId,
       platformId,
@@ -165,17 +172,23 @@ async function executePlatformPublish(jobId: string, platformId: PlatformId) {
       createdAtIso: job.createdAt,
     });
 
+    const threadSuffix =
+      threadPostsCount && threadPostsCount > 1
+        ? ` (${threadPostsCount}-post thread)`
+        : '';
+
     store.updateJobResult(jobId, platformId, (prev) => ({
       ...prev,
       status: 'published',
       progressPct: 100,
       statusMessage: firstCommentPosted
-        ? `Published to ${spec.shortName} (+ 1st comment)`
-        : `Published to ${spec.shortName}`,
+        ? `Published to ${spec.shortName}${threadSuffix} (+ 1st comment)`
+        : `Published to ${spec.shortName}${threadSuffix}`,
       mode: useLive ? 'live' : 'sandbox',
       externalPostId: outcome.externalPostId,
       externalUrl: outcome.externalUrl,
       firstCommentPosted,
+      ...(threadPostsCount && threadPostsCount > 1 ? { threadPostsCount } : {}),
       metrics: prev.metrics ?? initialMetrics,
       error: undefined,
       updatedAt: new Date().toISOString(),
@@ -623,6 +636,51 @@ export function createApp() {
       }
     }
     res.redirect(appUrl);
+  });
+
+  app.post('/api/billing/portal', async (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+
+    if (!isStripeLiveConfigured()) {
+      res.json({
+        mode: 'sandbox',
+        message:
+          'Sandbox billing is active. You can switch between Starter, Creator, and Studio directly below.',
+      });
+      return;
+    }
+
+    try {
+      const returnUrl =
+        String(req.body?.returnUrl || '').trim() ||
+        process.env.PUBLIC_WEB_URL ||
+        resolvePublicServerOrigin(req);
+
+      const portal = await createStripeBillingPortalSession({
+        stripeCustomerId: user.stripeCustomerId,
+        userEmail: user.email,
+        returnUrl,
+      });
+
+      if (!user.stripeCustomerId && portal.resolvedCustomerId) {
+        store.updateUserPlan(
+          user.id,
+          user.planTier,
+          user.billingInterval,
+          portal.resolvedCustomerId
+        );
+      }
+
+      res.json({
+        mode: 'stripe',
+        portalUrl: portal.portalUrl,
+      });
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Could not open Stripe Customer Portal.',
+      });
+    }
   });
 
   app.get('/api/workspaces', (req, res) => {
@@ -1311,6 +1369,13 @@ export function createApp() {
           }
         }
 
+        const parsedThreadSteps = Array.isArray(rawPayload?.master?.threadSteps)
+          ? rawPayload.master.threadSteps
+              .map((s: any) => String(s ?? '').trim())
+              .filter(Boolean)
+              .slice(0, MAX_THREAD_STEPS)
+          : [];
+
         const master: MasterDraft = {
           title: String(rawPayload?.master?.title ?? ''),
           caption: String(rawPayload?.master?.caption ?? ''),
@@ -1318,6 +1383,9 @@ export function createApp() {
           firstComment: rawPayload?.master?.firstComment
             ? String(rawPayload.master.firstComment)
             : undefined,
+          ...(parsedThreadSteps.length > 0
+            ? { threadSteps: parsedThreadSteps }
+            : {}),
         };
 
         const defaultOverrides = createDefaultOverrides();
@@ -1457,14 +1525,21 @@ export function createApp() {
 
         // Pre-render FFmpeg variants in background; fan out immediately only if lifecycle === 'active'
         void (async () => {
-          if (resolvedVideoPath && videoMeta?.edits) {
+          const needsFfmpegPrep =
+            Boolean(resolvedVideoPath) &&
+            Boolean(videoMeta) &&
+            Boolean(
+              videoMeta?.edits ||
+                (resolvedVideoPath && isNonStandardVideoContainer(resolvedVideoPath))
+            );
+          if (needsFfmpegPrep && resolvedVideoPath && videoMeta) {
             if (lifecycle === 'active') {
               for (const id of enabledPlatforms) {
                 store.updateJobResult(jobId, id, (prev) => ({
                   ...prev,
                   status: 'processing',
                   progressPct: 12,
-                  statusMessage: 'Rendering trim & aspect-ratio variants...',
+                  statusMessage: 'Rendering H.264/AAC & aspect-ratio variants...',
                   updatedAt: new Date().toISOString(),
                 }));
               }
@@ -1643,6 +1718,15 @@ export function createApp() {
               ]
             : [];
 
+          const batchThreadSteps = Array.isArray(
+            item.master?.threadSteps ?? item.threadSteps
+          )
+            ? (item.master?.threadSteps ?? item.threadSteps)
+                .map((s: any) => String(s ?? '').trim())
+                .filter(Boolean)
+                .slice(0, MAX_THREAD_STEPS)
+            : [];
+
           const postKind = detectPostKind(videoMeta, photosMeta);
           const master: MasterDraft = {
             title: String(item.master?.title ?? item.title ?? ''),
@@ -1652,6 +1736,9 @@ export function createApp() {
               item.master?.firstComment ?? item.firstComment
                 ? String(item.master?.firstComment ?? item.firstComment)
                 : undefined,
+            ...(batchThreadSteps.length > 0
+              ? { threadSteps: batchThreadSteps }
+              : {}),
           };
 
           if (
@@ -2152,12 +2239,29 @@ export function createApp() {
       return;
     }
 
+    if (req.body?.hideBranding === true && user.planTier === 'free') {
+      res.status(402).json({
+        code: 'PLAN_LIMIT_REACHED',
+        requiredTier: 'creator',
+        error:
+          'Removing the "Published with OmniPost Studio" badge requires Creator ($12/mo) or Studio ($29/mo).',
+      });
+      return;
+    }
+
     try {
       const updated = store.updateBioPageConfig(wsId, req.body ?? {});
       res.json({ config: updated });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Could not update bio page.' });
     }
+  });
+
+  app.post('/api/referral-click', (_req, res) => {
+    const totalClicks = store.incrementViralReferralClicks();
+    const url =
+      process.env.PUBLIC_WEB_URL?.trim() || 'https://omnipoststudio.com';
+    res.json({ ok: true, totalClicks, url });
   });
 
   app.get('/api/bio/:slug', (req, res) => {
@@ -2572,6 +2676,13 @@ export function createApp() {
         };
       }
 
+      const apiThreadSteps = Array.isArray(req.body?.threadSteps)
+        ? req.body.threadSteps
+            .map((s: any) => String(s ?? '').trim())
+            .filter(Boolean)
+            .slice(0, MAX_THREAD_STEPS)
+        : [];
+
       const jobId = `job_api_${Date.now()}_${crypto
         .randomBytes(3)
         .toString('hex')}`;
@@ -2592,6 +2703,7 @@ export function createApp() {
             caption,
             hashtags,
             firstComment,
+            ...(apiThreadSteps.length > 0 ? { threadSteps: apiThreadSteps } : {}),
           },
           overrides,
           results,

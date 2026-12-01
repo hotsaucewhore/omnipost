@@ -206,6 +206,70 @@ export function verifyStripeWebhookSignature(
   });
 }
 
+export async function createStripeBillingPortalSession(params: {
+  stripeCustomerId?: string;
+  userEmail: string;
+  returnUrl: string;
+}): Promise<{ portalUrl: string; resolvedCustomerId: string }> {
+  const secretKey = process.env.STRIPE_SECRET_KEY;
+  if (!secretKey) {
+    throw new Error('STRIPE_SECRET_KEY is not set.');
+  }
+
+  let customerId = params.stripeCustomerId?.trim() || '';
+
+  // If stripeCustomerId wasn't stored yet, look up customer by email on Stripe
+  if (!customerId && params.userEmail) {
+    const lookupRes = await fetch(
+      `https://api.stripe.com/v1/customers?email=${encodeURIComponent(
+        params.userEmail
+      )}&limit=1`,
+      {
+        headers: { Authorization: `Bearer ${secretKey}` },
+      }
+    );
+    const lookupJson: any = await lookupRes.json();
+    const firstCust = lookupJson?.data?.[0];
+    if (firstCust?.id) {
+      customerId = String(firstCust.id);
+    }
+  }
+
+  if (!customerId) {
+    throw new Error(
+      'No active Stripe billing profile was found for this account (promo/comped tier). Choose a plan below to start a card subscription.'
+    );
+  }
+
+  const form = new URLSearchParams();
+  form.set('customer', customerId);
+  form.set('return_url', params.returnUrl);
+
+  const portalRes = await fetch(
+    'https://api.stripe.com/v1/billing_portal/sessions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    }
+  );
+  const portalJson: any = await portalRes.json();
+  if (!portalRes.ok || !portalJson?.url) {
+    throw new Error(
+      portalJson?.error?.message ||
+        'Could not open Stripe Customer Billing Portal.'
+    );
+  }
+
+  return {
+    portalUrl: String(portalJson.url),
+    resolvedCustomerId: customerId,
+  };
+}
+
 export function signTestStripeWebhookPayload(
   payloadStr: string,
   webhookSecret: string,

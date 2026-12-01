@@ -855,6 +855,55 @@ export function VideoEditModal({
                     />
                   )}
                 </View>
+
+                {/* 5. Audio Loudness & Container Normalization */}
+                <View
+                  style={[
+                    styles.sectionBlock,
+                    { borderTopColor: palette.border, borderTopWidth: 1, paddingTop: 14 },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        normalizeAudio: !prev.normalizeAudio,
+                      }))
+                    }
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    <Ionicons
+                      name={
+                        draft.normalizeAudio
+                          ? 'checkbox'
+                          : 'square-outline'
+                      }
+                      size={18}
+                      color={
+                        draft.normalizeAudio
+                          ? palette.accent
+                          : palette.textSecondary
+                      }
+                    />
+                    <Text style={[styles.sectionLabel, { color: palette.text }]}>
+                      Normalize vocal audio (-14 LUFS)
+                    </Text>
+                  </Pressable>
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      lineHeight: 16.5,
+                      color: palette.textSecondary,
+                      marginTop: 4,
+                    }}
+                  >
+                    Levels quiet mic recordings to broadcast -14 LUFS (-1.5 dBTP ceiling). Raw iPhone .mov and screen-recorded .webm files are automatically transcoded to H.264 + AAC MP4 on publish.
+                  </Text>
+                </View>
               </View>
             </View>
           </ScrollView>

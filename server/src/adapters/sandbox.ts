@@ -15,6 +15,7 @@ export async function runSandboxPublish(
   externalPostId: string;
   externalUrl: string;
   firstCommentPosted?: boolean;
+  threadPostsCount?: number;
 }> {
   const spec = PLATFORM_SPECS[ctx.platformId];
   const jitter = Math.floor(Math.random() * 320);
@@ -71,8 +72,19 @@ export async function runSandboxPublish(
     );
   }
 
-  ctx.onProgress('processing', 86, `Finalizing on ${spec.shortName}...`);
-  await sleep(380 + jitter);
+  ctx.onProgress('processing', 84, `Finalizing on ${spec.shortName}...`);
+  await sleep(320 + jitter);
+
+  let threadPostsCount = 1;
+  if (ctx.resolvedText.threadSteps && ctx.resolvedText.threadSteps.length > 0) {
+    threadPostsCount = 1 + ctx.resolvedText.threadSteps.length;
+    ctx.onProgress(
+      'processing',
+      90,
+      `Chaining ${threadPostsCount}-post thread on ${spec.shortName}...`
+    );
+    await sleep(200);
+  }
 
   let firstCommentPosted = false;
   if (ctx.resolvedText.firstComment && spec.supportsFirstComment) {
@@ -110,5 +122,6 @@ export async function runSandboxPublish(
     externalUrl:
       urlMap[ctx.platformId] ?? `https://omnipost.local/post/${shortId}`,
     firstCommentPosted,
+    ...(threadPostsCount > 1 ? { threadPostsCount } : {}),
   };
 }

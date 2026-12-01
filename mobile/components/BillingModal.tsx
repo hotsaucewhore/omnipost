@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
+  Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +18,7 @@ import {
   PlanTierId,
 } from '../../shared/platforms';
 import { useOmniPost } from '../context/OmniPostContext';
+import { openBillingPortalApi } from '../lib/api';
 
 const TIER_ORDER: PlanTierId[] = ['free', 'creator', 'studio'];
 
@@ -47,11 +50,38 @@ export function BillingModal() {
     ok: boolean;
     msg: string;
   } | null>(null);
+  const [openingPortal, setOpeningPortal] = useState(false);
+  const [portalNotice, setPortalNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setInterval(user.billingInterval || 'monthly');
     setPromoStatus(null);
+    setPortalNotice(null);
   }, [user.billingInterval, billingModalOpen]);
+
+  const handleOpenStripePortal = async () => {
+    setOpeningPortal(true);
+    setPortalNotice(null);
+    try {
+      const res = await openBillingPortalApi();
+      if (res.mode === 'stripe' && res.portalUrl) {
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.location.href = res.portalUrl;
+        } else {
+          await Linking.openURL(res.portalUrl);
+        }
+        return;
+      }
+      setPortalNotice(
+        res.message ||
+          'Switch or downgrade plans directly using the cards below.'
+      );
+    } catch (err: any) {
+      setPortalNotice(err?.message || 'Could not open billing portal.');
+    } finally {
+      setOpeningPortal(false);
+    }
+  };
 
   const handleChooseTier = async (tier: PlanTierId) => {
     setLoadingTier(tier);
@@ -198,6 +228,65 @@ export function BillingModal() {
                 </Text>
               </View>
             ) : null}
+
+            {/* Self-Serve Stripe Hosted Billing Portal Strip (Active Subscribers) */}
+            {user.planTier !== 'free' && (
+              <View
+                style={[
+                  styles.reasonBanner,
+                  {
+                    backgroundColor: palette.surfaceSubtle,
+                    borderColor: palette.border,
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                  },
+                ]}
+              >
+                <View style={{ flex: 1, minWidth: 210, gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 13,
+                      fontWeight: '600',
+                      color: palette.text,
+                    }}
+                  >
+                    Active {PLAN_TIERS[user.planTier].name} subscription
+                  </Text>
+                  <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+                    {portalNotice ||
+                      'Update payment card, download tax invoices, or manage renewal via Stripe.'}
+                  </Text>
+                </View>
+
+                <Pressable
+                  onPress={() => void handleOpenStripePortal()}
+                  disabled={openingPortal}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6.5,
+                    borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor: palette.borderStrong,
+                    backgroundColor: palette.surface,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '600',
+                      color: palette.text,
+                    }}
+                  >
+                    {openingPortal
+                      ? 'Opening...'
+                      : 'Manage billing & invoices ↗'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
 
             {/* Live Account Usage Strip */}
             <View

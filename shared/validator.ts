@@ -283,6 +283,21 @@ export function validatePlatformDraft(
     });
   }
 
+  if (resolved.threadSteps && resolved.threadSteps.length > 0) {
+    for (let idx = 0; idx < resolved.threadSteps.length; idx++) {
+      const stepLen = resolved.threadSteps[idx].length;
+      if (stepLen > spec.maxCaptionChars) {
+        issues.push({
+          platformId,
+          severity: 'error',
+          code: 'THREAD_STEP_TOO_LONG',
+          field: 'caption',
+          message: `${spec.shortName} thread post #${idx + 2} is ${stepLen}/${spec.maxCaptionChars} characters.`,
+        });
+      }
+    }
+  }
+
   const hasError = issues.some((i) => i.severity === 'error');
   const hasWarning = issues.some((i) => i.severity === 'warning');
 

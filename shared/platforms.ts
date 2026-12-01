@@ -528,6 +528,8 @@ export type ReframeMode =
   | 'vertical_crop'
   | 'vertical_blur';
 
+export const MAX_THREAD_STEPS = 12;
+
 export interface VideoEdits {
   trimStartSec: number;
   trimEndSec: number;
@@ -537,6 +539,7 @@ export interface VideoEdits {
   burnSubtitles?: boolean;
   subtitleFileName?: string;
   subtitleContent?: string;
+  normalizeAudio?: boolean;
 }
 
 export interface VideoAssetMeta {
@@ -653,6 +656,10 @@ export function summarizeVideoEdits(video: VideoAssetMeta): string[] {
     badges.push('Subtitles burned-in');
   }
 
+  if (edits.normalizeAudio) {
+    badges.push('Audio -14 LUFS');
+  }
+
   return badges;
 }
 
@@ -661,6 +668,7 @@ export interface MasterDraft {
   caption: string;
   hashtags: string;
   firstComment?: string;
+  threadSteps?: string[];
 }
 
 export interface PlatformOverride {
@@ -872,6 +880,7 @@ export interface ResolvedPlatformContent {
   hashtags: string[];
   combinedCaptionOrDescription: string;
   firstComment?: string;
+  threadSteps?: string[];
   effectiveFbMode?: 'reel' | 'video' | 'feed';
 }
 
@@ -895,6 +904,16 @@ export function resolvePlatformText(
     spec.supportsFirstComment && rawFirstComment ? rawFirstComment : undefined;
   const tags = normalizeHashtags(rawHashtags);
   const tagsLine = tags.join(' ');
+  const cleanThreadSteps = (master.threadSteps ?? [])
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .slice(0, MAX_THREAD_STEPS);
+  const isNativeThreadPlatform =
+    platformId === 'x' || platformId === 'threads' || platformId === 'bluesky';
+  const mergedBody =
+    !isNativeThreadPlatform && !useCustom && cleanThreadSteps.length > 0
+      ? [rawCaption, ...cleanThreadSteps].filter(Boolean).join('\n\n')
+      : rawCaption;
 
   if (
     platformId === 'tiktok' ||
@@ -906,15 +925,18 @@ export function resolvePlatformText(
   ) {
     const parts: string[] = [];
     if (rawTitle) parts.push(rawTitle);
-    if (rawCaption) parts.push(rawCaption);
+    if (mergedBody) parts.push(mergedBody);
     if (tagsLine) parts.push(tagsLine);
     const combined = parts.join('\n\n').trim();
     return {
       title: rawTitle,
-      body: rawCaption,
+      body: mergedBody,
       hashtags: tags,
       combinedCaptionOrDescription: combined,
       firstComment,
+      ...(isNativeThreadPlatform && cleanThreadSteps.length > 0
+        ? { threadSteps: cleanThreadSteps }
+        : {}),
     };
   }
 
@@ -938,10 +960,10 @@ export function resolvePlatformText(
       }
     }
     const finalTagsLine = tags.join(' ');
-    const descParts = [rawCaption, finalTagsLine].filter(Boolean);
+    const descParts = [mergedBody, finalTagsLine].filter(Boolean);
     return {
       title: derivedTitle,
-      body: rawCaption,
+      body: mergedBody,
       hashtags: tags,
       combinedCaptionOrDescription: descParts.join('\n\n').trim(),
       firstComment,
@@ -949,10 +971,10 @@ export function resolvePlatformText(
   }
 
   if (platformId === 'youtube_long') {
-    const descParts = [rawCaption, tagsLine].filter(Boolean);
+    const descParts = [mergedBody, tagsLine].filter(Boolean);
     return {
       title: rawTitle,
-      body: rawCaption,
+      body: mergedBody,
       hashtags: tags,
       combinedCaptionOrDescription: descParts.join('\n\n').trim(),
       firstComment,
@@ -980,12 +1002,12 @@ export function resolvePlatformText(
   if ((effectiveFbMode === 'reel' || effectiveFbMode === 'feed') && rawTitle) {
     descParts.push(rawTitle);
   }
-  if (rawCaption) descParts.push(rawCaption);
+  if (mergedBody) descParts.push(mergedBody);
   if (tagsLine) descParts.push(tagsLine);
 
   return {
     title: rawTitle,
-    body: rawCaption,
+    body: mergedBody,
     hashtags: tags,
     combinedCaptionOrDescription: descParts.join('\n\n').trim(),
     firstComment,
@@ -1032,6 +1054,7 @@ export interface PlatformPublishResult {
   externalPostId?: string;
   externalUrl?: string;
   firstCommentPosted?: boolean;
+  threadPostsCount?: number;
   metrics?: PlatformPostMetrics;
   error?: string;
   updatedAt: string;
@@ -1167,6 +1190,7 @@ export interface BioPageConfig {
   headline: string;
   bio: string;
   theme: 'paper' | 'graphite';
+  hideBranding?: boolean;
   customLinks: BioCustomLink[];
   postLinkUrls: Record<string, string>;
   postClicks: Record<string, number>;
@@ -1190,6 +1214,7 @@ export interface BioPostCard {
 export interface PublicBioPagePayload {
   workspaceName: string;
   workspaceColor: string;
+  showPoweredByBadge?: boolean;
   config: BioPageConfig;
   accounts: Pick<ConnectedAccount, 'platformGroup' | 'handle' | 'displayName'>[];
   posts: BioPostCard[];
@@ -1342,6 +1367,7 @@ export interface AdminOverviewSummary {
     scheduledJobs: number;
     publishedJobs: number;
     failedJobs: number;
+    viralReferralClicks?: number;
   };
   users: Array<AuthUser & { workspacesCount: number }>;
   promoCodes: PromoCodeRecord[];
@@ -1407,6 +1433,7 @@ export function computeBatchSlotIsos(
 export interface PublicReviewPayload {
   workspaceName: string;
   workspaceColor: string;
+  showPoweredByBadge?: boolean;
   accounts: Pick<ConnectedAccount, 'platformGroup' | 'handle' | 'displayName'>[];
   job: Pick<
     PublishJob,
@@ -1695,5 +1722,227 @@ export function computeWorkspaceAnalytics(
       : null,
     byPlatform,
     postBreakdowns,
+  };
+}
+
+// --- SMART REACH PROTECTOR & THREAD AUTO-SPLITTER ---
+export interface ReachOptimizationDiagnostic {
+  hasOptimizations: boolean;
+  urlInCaption?: string;
+  excessHashtagsCount: number;
+  xOverflowChars: number;
+  blueskyOverflowChars: number;
+  canSplitToThread: boolean;
+  reasons: string[];
+}
+
+export function tightenTextAtBoundary(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars - 1);
+  // Prefer sentence boundary if within the back 40%
+  const sentenceMatch = slice.match(/^([\s\S]*[.!?])\s+\S*$/);
+  if (sentenceMatch && sentenceMatch[1].length >= Math.floor(maxChars * 0.6)) {
+    return sentenceMatch[1].trim();
+  }
+  const lastSpace = slice.lastIndexOf(' ');
+  if (lastSpace > Math.floor(maxChars * 0.5)) {
+    return `${slice.slice(0, lastSpace).trimEnd()}…`;
+  }
+  return `${slice.trimEnd()}…`;
+}
+
+export function detectReachOpportunities(
+  master: MasterDraft,
+  overrides: Record<PlatformId, PlatformOverride>,
+  enabledPlatforms: PlatformId[]
+): ReachOptimizationDiagnostic {
+  const reasons: string[] = [];
+  const urlInCaption = extractFirstUrl(master.caption);
+  if (urlInCaption) {
+    reasons.push('Move external link to 1st comment (protects feed reach)');
+  }
+
+  const parsedTags = normalizeHashtags(master.hashtags);
+  const excessHashtagsCount = Math.max(0, parsedTags.length - 5);
+  if (excessHashtagsCount > 0) {
+    reasons.push(`Trim ${parsedTags.length} hashtags to top 5 (avoids spam filter)`);
+  }
+
+  const xText = resolvePlatformText('x', master, overrides.x).combinedCaptionOrDescription;
+  const xOverflowChars =
+    enabledPlatforms.includes('x') && xText.length > 280
+      ? xText.length - 280
+      : 0;
+  if (xOverflowChars > 0) {
+    reasons.push(`Tighten X override (-${xOverflowChars} chars to fit 280)`);
+  }
+
+  const bskyText = resolvePlatformText('bluesky', master, overrides.bluesky).combinedCaptionOrDescription;
+  const blueskyOverflowChars =
+    enabledPlatforms.includes('bluesky') && bskyText.length > 300
+      ? bskyText.length - 300
+      : 0;
+  if (blueskyOverflowChars > 0) {
+    reasons.push(`Tighten Bluesky override (-${blueskyOverflowChars} chars to fit 300)`);
+  }
+
+  const canSplitToThread =
+    master.caption.trim().length > 280 &&
+    !(master.threadSteps && master.threadSteps.some((s) => s.trim().length > 0));
+
+  return {
+    hasOptimizations: reasons.length > 0,
+    urlInCaption,
+    excessHashtagsCount,
+    xOverflowChars,
+    blueskyOverflowChars,
+    canSplitToThread,
+    reasons,
+  };
+}
+
+export function optimizeDraftForReach(
+  master: MasterDraft,
+  overrides: Record<PlatformId, PlatformOverride>,
+  enabledPlatforms: PlatformId[]
+): {
+  nextMaster: MasterDraft;
+  nextOverrides: Record<PlatformId, PlatformOverride>;
+  actionsApplied: string[];
+} {
+  const actionsApplied: string[] = [];
+  let nextCaption = master.caption;
+  let nextFirstComment = (master.firstComment || '').trim();
+  let nextHashtags = master.hashtags;
+
+  // 1. Move external URL out of main caption into 1st comment
+  const foundUrl = extractFirstUrl(nextCaption);
+  if (foundUrl) {
+    nextCaption = nextCaption
+      .replace(foundUrl, '')
+      .replace(/\s*(?:->|→|:|—|-)\s*$/gm, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!nextFirstComment.includes(foundUrl)) {
+      nextFirstComment = nextFirstComment
+        ? `${nextFirstComment}\n${foundUrl}`
+        : `Link -> ${foundUrl}`;
+    }
+    actionsApplied.push('Moved link to 1st comment');
+  }
+
+  // 2. Cap hashtags at 5 clean tags
+  const tags = normalizeHashtags(nextHashtags);
+  if (tags.length > 5) {
+    nextHashtags = tags
+      .slice(0, 5)
+      .map((t) => t.replace(/^#/, ''))
+      .join(' ');
+    actionsApplied.push(`Trimmed hashtags to top 5`);
+  }
+
+  const nextMaster: MasterDraft = {
+    ...master,
+    caption: nextCaption,
+    hashtags: nextHashtags,
+    firstComment: nextFirstComment,
+  };
+
+  const nextOverrides: Record<PlatformId, PlatformOverride> = { ...overrides };
+
+  // 3. Auto-tighten X (280) and Bluesky (300) custom overrides if still over limit
+  if (enabledPlatforms.includes('x')) {
+    const resolvedX = resolvePlatformText('x', nextMaster, nextOverrides.x);
+    if (resolvedX.combinedCaptionOrDescription.length > 280) {
+      nextOverrides.x = {
+        ...nextOverrides.x,
+        useCustomText: true,
+        customTitle: '',
+        customHashtags: '',
+        customCaption: tightenTextAtBoundary(nextCaption || resolvedX.combinedCaptionOrDescription, 280),
+        customFirstComment: nextFirstComment,
+      };
+      actionsApplied.push('Auto-tightened X post to ≤280 chars');
+    }
+  }
+
+  if (enabledPlatforms.includes('bluesky')) {
+    const resolvedBsky = resolvePlatformText('bluesky', nextMaster, nextOverrides.bluesky);
+    if (resolvedBsky.combinedCaptionOrDescription.length > 300) {
+      nextOverrides.bluesky = {
+        ...nextOverrides.bluesky,
+        useCustomText: true,
+        customTitle: '',
+        customHashtags: '',
+        customCaption: tightenTextAtBoundary(
+          nextCaption || resolvedBsky.combinedCaptionOrDescription,
+          300
+        ),
+        customFirstComment: nextFirstComment,
+      };
+      actionsApplied.push('Auto-tightened Bluesky post to ≤300 chars');
+    }
+  }
+
+  return { nextMaster, nextOverrides, actionsApplied };
+}
+
+export function splitCaptionIntoThread(
+  rawText: string,
+  maxPerStep = 268
+): { leadCaption: string; threadSteps: string[] } {
+  const cleaned = rawText.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return { leadCaption: '', threadSteps: [] };
+
+  const paragraphs = cleaned
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const para of paragraphs) {
+    if (para.length <= maxPerStep) {
+      chunks.push(para);
+      continue;
+    }
+    // Split long paragraphs by sentence boundaries
+    const sentences = para.match(/[^.!?]+[.!?]*\s*/g) || [para];
+    let current = '';
+    for (const rawSent of sentences) {
+      const sent = rawSent.trim();
+      if (!sent) continue;
+      if (!current) {
+        if (sent.length <= maxPerStep) {
+          current = sent;
+        } else {
+          // Hard word-wrap ultra-long single sentences
+          const words = sent.split(/\s+/);
+          let line = '';
+          for (const w of words) {
+            if ((line ? `${line} ${w}` : w).length <= maxPerStep) {
+              line = line ? `${line} ${w}` : w;
+            } else {
+              if (line) chunks.push(line);
+              line = w.slice(0, maxPerStep);
+            }
+          }
+          current = line;
+        }
+      } else if (`${current} ${sent}`.length <= maxPerStep) {
+        current = `${current} ${sent}`;
+      } else {
+        chunks.push(current);
+        current = sent.slice(0, maxPerStep);
+      }
+    }
+    if (current) chunks.push(current);
+  }
+
+  const capped = chunks.slice(0, MAX_THREAD_STEPS + 1);
+  return {
+    leadCaption: capped[0] ?? '',
+    threadSteps: capped.slice(1),
   };
 }

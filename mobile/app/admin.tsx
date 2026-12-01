@@ -194,6 +194,11 @@ export default function FounderAdminScreen() {
                   value: `${overview.counts.scheduledJobs} scheduled`,
                   sub: `${overview.counts.publishedJobs} published · ${overview.counts.failedJobs} failed`,
                 },
+                {
+                  label: 'Viral Badge Clicks',
+                  value: `${overview.counts.viralReferralClicks ?? 0} clicks`,
+                  sub: 'From /u/ bio & client review badges',
+                },
               ].map((m) => (
                 <View
                   key={m.label}

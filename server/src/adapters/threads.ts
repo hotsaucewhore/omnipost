@@ -91,9 +91,62 @@ export const threadsAdapter: PlatformAdapter = {
       throw new Error(pubJson?.error?.message || 'Threads publish failed');
     }
 
+    let lastThreadId = String(pubJson.id);
+    let threadPostsCount = 1;
+
+    const postThreadsReply = async (replyText: string): Promise<string | null> => {
+      const cParams = new URLSearchParams({
+        media_type: 'TEXT',
+        text: replyText.slice(0, 500),
+        reply_to_id: lastThreadId,
+        access_token: token,
+      });
+      const cRes = await fetch(
+        `https://graph.threads.net/v1.0/${userId}/threads?${cParams.toString()}`,
+        { method: 'POST' }
+      );
+      const cJson: any = await cRes.json();
+      if (!cRes.ok || !cJson?.id) return null;
+
+      const pParams = new URLSearchParams({
+        creation_id: String(cJson.id),
+        access_token: token,
+      });
+      const pRes = await fetch(
+        `https://graph.threads.net/v1.0/${userId}/threads_publish?${pParams.toString()}`,
+        { method: 'POST' }
+      );
+      const pJson: any = await pRes.json();
+      return pRes.ok && pJson?.id ? String(pJson.id) : null;
+    };
+
+    const steps = ctx.resolvedText.threadSteps ?? [];
+    for (let i = 0; i < steps.length; i++) {
+      const stepText = steps[i].trim();
+      if (!stepText) continue;
+      ctx.onProgress(
+        'processing',
+        Math.min(92, 82 + Math.round(((i + 1) / steps.length) * 10)),
+        `Publishing Threads post ${i + 2} of ${steps.length + 1}...`
+      );
+      const nextId = await postThreadsReply(stepText);
+      if (nextId) {
+        lastThreadId = nextId;
+        threadPostsCount++;
+      }
+    }
+
+    let firstCommentPosted = false;
+    if (ctx.resolvedText.firstComment) {
+      const fcId = await postThreadsReply(ctx.resolvedText.firstComment);
+      if (fcId) firstCommentPosted = true;
+    }
+
     return {
       externalPostId: pubJson.id,
       externalUrl: `https://www.threads.net/${ctx.account.handle}`,
+      firstCommentPosted,
+      ...(threadPostsCount > 1 ? { threadPostsCount } : {}),
     };
   },
 };
