@@ -438,6 +438,85 @@ class SqliteStore {
     this.ensureTeamMembersSeeded();
     this.ensureBioInboxAndEvergreenSeeded();
     this.ensureCommercialOpsAndVaultSeeded();
+    this.ensureSyntheticMetricsPurged();
+  }
+
+  private ensureSyntheticMetricsPurged() {
+    const flag = this.db
+      .prepare(
+        "SELECT value FROM meta WHERE key = 'purged_synthetic_metrics_v1'"
+      )
+      .get() as { value: string } | undefined;
+    if (flag?.value === '1') return;
+
+    const now = new Date().toISOString();
+    this.runInTransaction(() => {
+      const jobRows = this.db
+        .prepare('SELECT id, payload_json FROM jobs')
+        .all() as { id: string; payload_json: string }[];
+
+      for (const row of jobRows) {
+        try {
+          const job = JSON.parse(row.payload_json) as PublishJob;
+          let changed = false;
+          for (const pid of PLATFORM_ORDER) {
+            const res = job.results?.[pid];
+            if (res?.metrics) {
+              res.metrics = {
+                views: 0,
+                likes: 0,
+                comments: 0,
+                shares: 0,
+                saves: 0,
+                linkClicks: 0,
+                engagementRatePct: 0,
+                lastSyncedAt: now,
+              };
+              changed = true;
+            }
+          }
+          if (changed) {
+            this.db
+              .prepare('UPDATE jobs SET payload_json = ? WHERE id = ?')
+              .run(JSON.stringify(job), row.id);
+          }
+        } catch {
+          // Ignore malformed row
+        }
+      }
+
+      const bioRows = this.db
+        .prepare(
+          "SELECT workspace_id, payload_json FROM bio_pages WHERE workspace_id IN ('ws_default', 'ws_personal')"
+        )
+        .all() as { workspace_id: string; payload_json: string }[];
+
+      for (const bRow of bioRows) {
+        try {
+          const cfg = JSON.parse(bRow.payload_json) as BioPageConfig;
+          cfg.totalViews = 0;
+          cfg.totalClicks = 0;
+          cfg.postClicks = {};
+          cfg.customLinks = (cfg.customLinks || []).map((l) => ({
+            ...l,
+            clicks: 0,
+          }));
+          this.db
+            .prepare(
+              'UPDATE bio_pages SET payload_json = ?, updated_at = ? WHERE workspace_id = ?'
+            )
+            .run(JSON.stringify(cfg), now, bRow.workspace_id);
+        } catch {
+          // Ignore malformed row
+        }
+      }
+
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO meta (key, value) VALUES ('purged_synthetic_metrics_v1', '1')"
+        )
+        .run();
+    });
   }
 
   private ensureSchemaMigrations() {
@@ -560,28 +639,25 @@ class SqliteStore {
             id: 'lnk_seed_1',
             label: 'Free Studio Lighting Diagram & Gear List',
             url: 'https://studio.example.com/lighting',
-            clicks: 42,
+            clicks: 0,
           },
           {
             id: 'lnk_seed_2',
             label: 'Podcast Vocal EQ Preset Pack',
             url: 'https://studio.example.com/audio-preset',
-            clicks: 29,
+            clicks: 0,
           },
           {
             id: 'lnk_seed_3',
             label: 'Weekly Creator Workflow Newsletter',
             url: 'https://studio.example.com/newsletter',
-            clicks: 18,
+            clicks: 0,
           },
         ],
         postLinkUrls: {},
-        postClicks: {
-          job_seed_ws_default_1: 31,
-          job_seed_ws_default_2: 19,
-        },
-        totalViews: 412,
-        totalClicks: 139,
+        postClicks: {},
+        totalViews: 0,
+        totalClicks: 0,
         updatedAt: now,
       };
 
@@ -596,13 +672,13 @@ class SqliteStore {
             id: 'lnk_p_1',
             label: 'Essays on Calm Software Design',
             url: 'https://notes.example.com/calm-ui',
-            clicks: 22,
+            clicks: 0,
           },
         ],
         postLinkUrls: {},
         postClicks: {},
-        totalViews: 128,
-        totalClicks: 22,
+        totalViews: 0,
+        totalClicks: 0,
         updatedAt: now,
       };
 
@@ -2166,7 +2242,7 @@ class SqliteStore {
             createdAtIso: job.createdAt,
           });
         } else {
-          const acc = this.getAccountByGroup(
+          const acc = await this.ensureFreshAccountByGroup(
             PLATFORM_SPECS[pid].accountGroup,
             workspaceId
           );
@@ -2174,8 +2250,9 @@ class SqliteStore {
             prev: res.metrics,
             jobId: job.id,
             platformId: pid,
-            mode: acc?.mode === 'live' ? 'live' : 'sandbox',
+            mode: res.mode === 'live' || acc?.mode === 'live' ? 'live' : 'sandbox',
             externalPostId: res.externalPostId,
+            accessToken: acc?.accessToken,
             firstCommentPosted: res.firstCommentPosted,
           });
         }

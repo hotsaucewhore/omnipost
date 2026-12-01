@@ -1581,7 +1581,8 @@ export function computeWorkspaceAnalytics(
     let jobEngagements = 0;
     let jobClicks = 0;
     let winningPlatformId: PlatformId | null = null;
-    let winningViews = -1;
+    let winningScore = 0;
+    let winningViews = 0;
     let firstCommentUsed = false;
 
     for (const pid of PLATFORM_ORDER) {
@@ -1602,7 +1603,9 @@ export function computeWorkspaceAnalytics(
       jobEngagements += eng;
       jobClicks += m.linkClicks;
 
-      if (m.views > winningViews) {
+      const score = m.views * 1000 + eng * 10 + m.linkClicks;
+      if (score > winningScore) {
+        winningScore = score;
         winningViews = m.views;
         winningPlatformId = pid;
       }
@@ -1688,11 +1691,18 @@ export function computeWorkspaceAnalytics(
             : 0,
       };
     })
-    .sort((a, b) => b.views - a.views);
+    .sort(
+      (a, b) =>
+        b.views - a.views ||
+        b.engagements - a.engagements ||
+        b.linkClicks - a.linkClicks
+    );
 
   const totalEngagements =
     totalLikes + totalComments + totalShares + totalSaves;
-  const top = byPlatform[0] ?? null;
+  const hasRealActivity =
+    totalViews > 0 || totalEngagements > 0 || totalLinkClicks > 0;
+  const top = hasRealActivity ? byPlatform[0] ?? null : null;
 
   return {
     workspaceId,

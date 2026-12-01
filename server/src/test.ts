@@ -377,8 +377,8 @@ async function runTests() {
     assert.ok(fcSettled, 'Workspace job with firstComment should publish');
     assert.strictEqual(fcSettled.results.x.firstCommentPosted, true);
     assert.ok(
-      fcSettled.results.x.metrics && fcSettled.results.x.metrics.views > 0,
-      'Published result should attach initial performance metrics'
+      fcSettled.results.x.metrics && fcSettled.results.x.metrics.views === 0,
+      'Published result should initialize clean zero-baseline metrics (no synthetic fake views)'
     );
 
     console.log('8. Testing Saved Presets CRUD + Cross-Platform Analytics Rollup & Sync...');
@@ -414,9 +414,12 @@ async function runTests() {
       ).json()
     ).analytics;
     assert.strictEqual(analyticsBefore.totals.publishedPosts, 1);
-    assert.ok(analyticsBefore.totals.views > 0);
+    assert.strictEqual(
+      analyticsBefore.totals.views,
+      0,
+      'Sandbox posts must start at 0 views with zero fake numbers'
+    );
     assert.ok(analyticsBefore.byPlatform.length >= 1);
-    assert.ok(analyticsBefore.postBreakdowns[0].winningPlatformId);
 
     const syncRes = await fetch(`${baseUrl}/api/analytics/sync`, {
       method: 'POST',
@@ -425,9 +428,10 @@ async function runTests() {
     });
     assert.strictEqual(syncRes.status, 200);
     const analyticsAfter = (await syncRes.json()).analytics;
-    assert.ok(
-      analyticsAfter.totals.views > analyticsBefore.totals.views,
-      'Syncing analytics should refresh & grow reach metrics'
+    assert.strictEqual(
+      analyticsAfter.totals.views,
+      0,
+      'Syncing sandbox analytics must never fabricate synthetic reach numbers'
     );
 
     const delPresetRes = await fetch(

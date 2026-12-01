@@ -143,8 +143,8 @@ export default function InsightsScreen() {
               <Text
                 style={[styles.pageSub, { color: palette.textSecondary }]}
               >
-                Side-by-side reach, engagement, and reply-link clicks across
-                every channel.
+                Real-time reach, engagement, and Link-in-Bio clicks synced
+                directly from your connected accounts (zero simulated metrics).
               </Text>
               {bioConfig && (
                 <View
@@ -524,11 +524,14 @@ export default function InsightsScreen() {
                   {sortedChannels.map((row, idx) => {
                     const spec = PLATFORM_SPECS[row.platformId];
                     const metricVal = row[channelMetric];
-                    const pctWidth = Math.max(
-                      4,
-                      Math.round((metricVal / maxChannelVal) * 100)
-                    );
-                    const isLeader = idx === 0;
+                    const pctWidth =
+                      metricVal > 0
+                        ? Math.max(
+                            4,
+                            Math.round((metricVal / maxChannelVal) * 100)
+                          )
+                        : 0;
+                    const isLeader = idx === 0 && metricVal > 0;
 
                     return (
                       <View

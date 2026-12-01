@@ -193,6 +193,10 @@ async function executePlatformPublish(jobId: string, platformId: PlatformId) {
       error: undefined,
       updatedAt: new Date().toISOString(),
     }));
+
+    if (useLive) {
+      void store.syncWorkspaceMetrics(wsId);
+    }
   } catch (err: any) {
     store.updateJobResult(jobId, platformId, (prev) => ({
       ...prev,
@@ -923,10 +927,9 @@ export function createApp() {
 
   // Saved Content Presets (scoped per Brand Workspace)
   app.get('/api/presets', (req, res) => {
-    const wsId =
-      typeof req.query.workspaceId === 'string' && req.query.workspaceId
-        ? req.query.workspaceId
-        : DEFAULT_WORKSPACE_ID;
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.query.workspaceId);
     res.json({ presets: store.getPresets(wsId) });
   });
 
@@ -969,10 +972,9 @@ export function createApp() {
 
   // Cross-Platform Post Analytics & Sync
   app.get('/api/analytics', (req, res) => {
-    const wsId =
-      typeof req.query.workspaceId === 'string' && req.query.workspaceId
-        ? req.query.workspaceId
-        : DEFAULT_WORKSPACE_ID;
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.query.workspaceId);
     const rawRange = String(req.query.range || '30d');
     const range: AnalyticsTimeRange =
       rawRange === '7d' || rawRange === '30d' || rawRange === 'all'
@@ -988,10 +990,9 @@ export function createApp() {
   });
 
   app.post('/api/analytics/sync', async (req, res) => {
-    const wsId =
-      typeof req.body?.workspaceId === 'string' && req.body.workspaceId
-        ? req.body.workspaceId
-        : DEFAULT_WORKSPACE_ID;
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.body?.workspaceId);
     const rawRange = String(req.body?.range || '30d');
     const range: AnalyticsTimeRange =
       rawRange === '7d' || rawRange === '30d' || rawRange === 'all'
@@ -1004,10 +1005,9 @@ export function createApp() {
   });
 
   app.get('/api/accounts', (req, res) => {
-    const wsId =
-      typeof req.query.workspaceId === 'string' && req.query.workspaceId
-        ? req.query.workspaceId
-        : DEFAULT_WORKSPACE_ID;
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.query.workspaceId);
     res.json({
       accounts: store.getPublicAccounts(wsId),
       liveConfigured: getLiveConfigMap(),
@@ -1903,10 +1903,9 @@ export function createApp() {
   );
 
   app.get('/api/jobs', (req, res) => {
-    const wsId =
-      typeof req.query.workspaceId === 'string' && req.query.workspaceId
-        ? req.query.workspaceId
-        : undefined;
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.query.workspaceId);
     res.json({ jobs: store.getJobs(wsId) });
   });
 

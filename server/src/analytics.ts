@@ -8,112 +8,35 @@ import {
   PublishJob,
 } from '../../shared/platforms';
 
-function hashSeed(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h >>> 0);
+function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 3500
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() =>
+    clearTimeout(timer)
+  );
 }
 
-function seededFloat(seed: number, offset: number): number {
-  const x = Math.sin(seed + offset * 9973) * 10000;
-  return x - Math.floor(x);
-}
-
-const PLATFORM_REACH_WEIGHT: Record<PlatformId, number> = {
-  tiktok: 1.45,
-  instagram_reels: 1.6,
-  youtube_shorts: 1.32,
-  youtube_long: 0.78,
-  facebook_video: 0.72,
-  x: 0.88,
-  threads: 0.64,
-  bluesky: 0.46,
-  linkedin: 0.74,
-};
-
-export function generateInitialPostMetrics(params: {
-  jobId: string;
-  platformId: PlatformId;
-  postKind: PostKind;
-  firstCommentPosted?: boolean;
-  createdAtIso: string;
-}): PlatformPostMetrics {
-  const { jobId, platformId, postKind, firstCommentPosted, createdAtIso } =
-    params;
-  const seed = hashSeed(`${jobId}:${platformId}`);
-  const ageHours = Math.max(
-    0.15,
-    (Date.now() - new Date(createdAtIso).getTime()) / 3_600_000
-  );
-
-  // Freshly published posts (< 30 mins old) show realistic early momentum;
-  // multi-day posts reflect accumulated reach.
-  const maturityFactor =
-    ageHours < 0.5
-      ? 0.08 + seededFloat(seed, 1) * 0.07
-      : Math.min(2.3, 0.35 + Math.log1p(ageHours) * 0.42);
-
-  const kindBoost =
-    postKind === 'video'
-      ? 1.25
-      : postKind === 'photo'
-      ? platformId === 'instagram_reels' || platformId === 'linkedin'
-        ? 1.15
-        : 0.92
-      : platformId === 'x' ||
-        platformId === 'linkedin' ||
-        platformId === 'threads' ||
-        platformId === 'bluesky'
-      ? 1.08
-      : 0.75;
-
-  const variance = 0.62 + seededFloat(seed, 2) * 0.95;
-  const baseViews =
-    9200 *
-    PLATFORM_REACH_WEIGHT[platformId] *
-    maturityFactor *
-    kindBoost *
-    variance;
-
-  const views = Math.max(64, Math.round(baseViews));
-
-  const likeRate = 0.036 + seededFloat(seed, 3) * 0.042;
-  const commentRate =
-    (platformId === 'linkedin' ||
-    platformId === 'threads' ||
-    platformId === 'bluesky' ||
-    platformId === 'x'
-      ? 0.0065
-      : 0.0032) *
-    (0.7 + seededFloat(seed, 4) * 0.8);
-  const shareRate = 0.0035 + seededFloat(seed, 5) * 0.0075;
-  const saveRate =
-    (postKind === 'photo' || postKind === 'video' ? 0.0055 : 0.0028) *
-    (0.65 + seededFloat(seed, 6) * 0.9);
-
-  const clickRateBase =
-    platformId === 'linkedin' ||
-    platformId === 'x' ||
-    platformId === 'youtube_long' ||
-    platformId === 'bluesky'
-      ? 0.011
-      : 0.0042;
-  const clickMultiplier = firstCommentPosted ? 2.35 : 0.65;
-
-  const likes = Math.max(3, Math.round(views * likeRate));
-  const comments = Math.max(0, Math.round(views * commentRate));
-  const shares = Math.max(0, Math.round(views * shareRate));
-  const saves = Math.max(0, Math.round(views * saveRate));
-  const linkClicks = Math.max(
-    firstCommentPosted ? 4 : 0,
-    Math.round(
-      views * clickRateBase * clickMultiplier * (0.75 + seededFloat(seed, 7) * 0.6)
-    )
-  );
-
+function buildMetricsRecord(
+  partial: {
+    views: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    linkClicks: number;
+  },
+  syncedIso = new Date().toISOString()
+): PlatformPostMetrics {
+  const views = Math.max(0, Math.round(partial.views || 0));
+  const likes = Math.max(0, Math.round(partial.likes || 0));
+  const comments = Math.max(0, Math.round(partial.comments || 0));
+  const shares = Math.max(0, Math.round(partial.shares || 0));
+  const saves = Math.max(0, Math.round(partial.saves || 0));
+  const linkClicks = Math.max(0, Math.round(partial.linkClicks || 0));
   const engagements = likes + comments + shares + saves;
   const engagementRatePct =
     views > 0 ? Number(((engagements / views) * 100).toFixed(1)) : 0;
@@ -126,8 +49,30 @@ export function generateInitialPostMetrics(params: {
     saves,
     linkClicks,
     engagementRatePct,
-    lastSyncedAt: new Date().toISOString(),
+    lastSyncedAt: syncedIso,
   };
+}
+
+/**
+ * Starts every newly published post at an honest 0 baseline (zero synthetic RNG).
+ * Real engagement & impression numbers are populated exclusively via live OAuth
+ * platform API sync (`refreshPostMetrics`) and attributed Link-in-Bio clicks.
+ */
+export function generateInitialPostMetrics(_params: {
+  jobId: string;
+  platformId: PlatformId;
+  postKind: PostKind;
+  firstCommentPosted?: boolean;
+  createdAtIso: string;
+}): PlatformPostMetrics {
+  return buildMetricsRecord({
+    views: 0,
+    likes: 0,
+    comments: 0,
+    shares: 0,
+    saves: 0,
+    linkClicks: 0,
+  });
 }
 
 export async function refreshPostMetrics(params: {
@@ -136,80 +81,243 @@ export async function refreshPostMetrics(params: {
   platformId: PlatformId;
   mode: 'sandbox' | 'live';
   externalPostId?: string;
+  accessToken?: string;
   firstCommentPosted?: boolean;
 }): Promise<PlatformPostMetrics> {
-  const { prev, jobId, platformId, mode, externalPostId, firstCommentPosted } =
-    params;
+  const { prev, platformId, mode, externalPostId, accessToken } = params;
+  const nowIso = new Date().toISOString();
 
-  // Live public AT Protocol metrics fetch for Bluesky posts when available
-  if (
-    mode === 'live' &&
-    platformId === 'bluesky' &&
-    externalPostId?.startsWith('at://')
-  ) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2500);
+  // Never fabricate synthetic growth; only live posts with real external IDs query upstream APIs
+  if (mode !== 'live' || !externalPostId) {
+    return {
+      ...prev,
+      lastSyncedAt: nowIso,
+    };
+  }
+
+  try {
+    // 1. Bluesky public AT Protocol post metrics
+    if (platformId === 'bluesky' && externalPostId.startsWith('at://')) {
       const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?uris=${encodeURIComponent(
         externalPostId
       )}`;
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
+      const res = await fetchWithTimeout(url);
       if (res.ok) {
         const json: any = await res.json();
         const post = json?.posts?.[0];
         if (post) {
-          const likes = Number(post.likeCount ?? prev.likes);
-          const comments = Number(post.replyCount ?? prev.comments);
-          const shares = Number(post.repostCount ?? prev.shares) + Number(post.quoteCount ?? 0);
-          const estimatedViews = Math.max(prev.views, (likes + comments + shares) * 22 + 40);
-          const engagements = likes + comments + shares + prev.saves;
-          return {
-            views: estimatedViews,
-            likes,
-            comments,
-            shares,
-            saves: prev.saves,
-            linkClicks: prev.linkClicks,
-            engagementRatePct: Number(((engagements / estimatedViews) * 100).toFixed(1)),
-            lastSyncedAt: new Date().toISOString(),
-          };
+          return buildMetricsRecord(
+            {
+              views: prev.views,
+              likes: Number(post.likeCount ?? prev.likes),
+              comments: Number(post.replyCount ?? prev.comments),
+              shares:
+                Number(post.repostCount ?? 0) + Number(post.quoteCount ?? 0),
+              saves: prev.saves,
+              linkClicks: prev.linkClicks,
+            },
+            nowIso
+          );
         }
       }
-    } catch {
-      // Fall back cleanly if network unavailable
     }
+
+    // 2. YouTube Data API v3 real video statistics (youtube.readonly scope)
+    if (
+      (platformId === 'youtube_shorts' || platformId === 'youtube_long') &&
+      accessToken &&
+      !externalPostId.startsWith('seed_')
+    ) {
+      const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics&id=${encodeURIComponent(
+        externalPostId
+      )}`;
+      const res = await fetchWithTimeout(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.ok) {
+        const json: any = await res.json();
+        const stats = json?.items?.[0]?.statistics;
+        if (stats) {
+          return buildMetricsRecord(
+            {
+              views: Number(stats.viewCount ?? prev.views),
+              likes: Number(stats.likeCount ?? prev.likes),
+              comments: Number(stats.commentCount ?? prev.comments),
+              shares: prev.shares,
+              saves: Number(stats.favoriteCount ?? prev.saves),
+              linkClicks: prev.linkClicks,
+            },
+            nowIso
+          );
+        }
+      }
+    }
+
+    // 3. Instagram Graph API real media counts (instagram_basic + optional insights)
+    if (
+      platformId === 'instagram_reels' &&
+      accessToken &&
+      /^\d+$/.test(externalPostId)
+    ) {
+      const basicUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        externalPostId
+      )}?fields=like_count,comments_count&access_token=${encodeURIComponent(
+        accessToken
+      )}`;
+      const basicRes = await fetchWithTimeout(basicUrl);
+      let likes = prev.likes;
+      let comments = prev.comments;
+      let views = prev.views;
+      let saves = prev.saves;
+      let shares = prev.shares;
+
+      if (basicRes.ok) {
+        const basicJson: any = await basicRes.json();
+        if (typeof basicJson?.like_count === 'number') {
+          likes = basicJson.like_count;
+        }
+        if (typeof basicJson?.comments_count === 'number') {
+          comments = basicJson.comments_count;
+        }
+      }
+
+      const insUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        externalPostId
+      )}/insights?metric=views,saved,shares&access_token=${encodeURIComponent(
+        accessToken
+      )}`;
+      const insRes = await fetchWithTimeout(insUrl).catch(() => null);
+      if (insRes && insRes.ok) {
+        const insJson: any = await insRes.json();
+        for (const item of insJson?.data ?? []) {
+          const val = Number(item?.values?.[0]?.value ?? 0);
+          if (item?.name === 'views') views = val;
+          if (item?.name === 'saved') saves = val;
+          if (item?.name === 'shares') shares = val;
+        }
+      }
+
+      return buildMetricsRecord(
+        {
+          views,
+          likes,
+          comments,
+          shares,
+          saves,
+          linkClicks: prev.linkClicks,
+        },
+        nowIso
+      );
+    }
+
+    // 4. Facebook Graph API Page Video / Post real counts (pages_read_engagement)
+    if (
+      platformId === 'facebook_video' &&
+      accessToken &&
+      !externalPostId.startsWith('seed_')
+    ) {
+      const fbUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        externalPostId
+      )}?fields=views,likes.summary(true),comments.summary(true),shares&access_token=${encodeURIComponent(
+        accessToken
+      )}`;
+      const fbRes = await fetchWithTimeout(fbUrl);
+      if (fbRes.ok) {
+        const fbJson: any = await fbRes.json();
+        return buildMetricsRecord(
+          {
+            views: Number(fbJson?.views ?? prev.views),
+            likes: Number(fbJson?.likes?.summary?.total_count ?? prev.likes),
+            comments: Number(
+              fbJson?.comments?.summary?.total_count ?? prev.comments
+            ),
+            shares: Number(fbJson?.shares?.count ?? prev.shares),
+            saves: prev.saves,
+            linkClicks: prev.linkClicks,
+          },
+          nowIso
+        );
+      }
+    }
+
+    // 5. X API v2 real public_metrics (tweet.read scope)
+    if (platformId === 'x' && accessToken && /^\d+$/.test(externalPostId)) {
+      const xUrl = `https://api.x.com/2/tweets/${encodeURIComponent(
+        externalPostId
+      )}?tweet.fields=public_metrics`;
+      const xRes = await fetchWithTimeout(xUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (xRes.ok) {
+        const xJson: any = await xRes.json();
+        const pm = xJson?.data?.public_metrics;
+        if (pm) {
+          return buildMetricsRecord(
+            {
+              views: Number(pm.impression_count ?? prev.views),
+              likes: Number(pm.like_count ?? prev.likes),
+              comments: Number(pm.reply_count ?? prev.comments),
+              shares:
+                Number(pm.retweet_count ?? 0) + Number(pm.quote_count ?? 0),
+              saves: Number(pm.bookmark_count ?? prev.saves),
+              linkClicks: Math.max(
+                prev.linkClicks,
+                Number(pm.url_link_clicks ?? 0)
+              ),
+            },
+            nowIso
+          );
+        }
+      }
+    }
+
+    // 6. Threads API media insights when scope is available
+    if (
+      platformId === 'threads' &&
+      accessToken &&
+      /^\d+$/.test(externalPostId)
+    ) {
+      const thUrl = `https://graph.threads.net/v1.0/${encodeURIComponent(
+        externalPostId
+      )}/insights?metric=views,likes,replies,reposts,quotes&access_token=${encodeURIComponent(
+        accessToken
+      )}`;
+      const thRes = await fetchWithTimeout(thUrl);
+      if (thRes.ok) {
+        const thJson: any = await thRes.json();
+        let views = prev.views;
+        let likes = prev.likes;
+        let comments = prev.comments;
+        let reposts = 0;
+        let quotes = 0;
+        for (const item of thJson?.data ?? []) {
+          const val = Number(item?.values?.[0]?.value ?? item?.total_value?.value ?? 0);
+          if (item?.name === 'views') views = val;
+          if (item?.name === 'likes') likes = val;
+          if (item?.name === 'replies') comments = val;
+          if (item?.name === 'reposts') reposts = val;
+          if (item?.name === 'quotes') quotes = val;
+        }
+        return buildMetricsRecord(
+          {
+            views,
+            likes,
+            comments,
+            shares: reposts + quotes || prev.shares,
+            saves: prev.saves,
+            linkClicks: prev.linkClicks,
+          },
+          nowIso
+        );
+      }
+    }
+  } catch {
+    // Keep existing verified metrics if upstream API is temporarily unreachable
   }
 
-  const seed = hashSeed(`${jobId}:${platformId}:${prev.views}`);
-  const growthPct = 0.025 + seededFloat(seed, 1) * 0.055;
-  const addedViews = Math.max(14, Math.round(prev.views * growthPct));
-  const views = prev.views + addedViews;
-  const likes = prev.likes + Math.max(1, Math.round(addedViews * (0.045 + seededFloat(seed, 2) * 0.03)));
-  const comments =
-    prev.comments + (seededFloat(seed, 3) > 0.45 ? Math.max(1, Math.round(addedViews * 0.005)) : 0);
-  const shares =
-    prev.shares + (seededFloat(seed, 4) > 0.5 ? Math.max(1, Math.round(addedViews * 0.005)) : 0);
-  const saves =
-    prev.saves + (seededFloat(seed, 5) > 0.48 ? Math.max(1, Math.round(addedViews * 0.006)) : 0);
-  const linkClicks =
-    prev.linkClicks +
-    Math.max(
-      firstCommentPosted ? 1 : 0,
-      Math.round(addedViews * (firstCommentPosted ? 0.016 : 0.004))
-    );
-
-  const engagements = likes + comments + shares + saves;
   return {
-    views,
-    likes,
-    comments,
-    shares,
-    saves,
-    linkClicks,
-    engagementRatePct:
-      views > 0 ? Number(((engagements / views) * 100).toFixed(1)) : 0,
-    lastSyncedAt: new Date().toISOString(),
+    ...prev,
+    lastSyncedAt: nowIso,
   };
 }
 
