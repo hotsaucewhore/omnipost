@@ -109,8 +109,10 @@ export function buildLaunchReadinessReport(
 
   const storage = store.getStorageInfo();
   const priceIdsConfigured = Boolean(
-    process.env.STRIPE_PRICE_CREATOR_MONTHLY &&
-      process.env.STRIPE_PRICE_STUDIO_MONTHLY
+    (process.env.STRIPE_CREATOR_MONTHLY_PRICE_ID ||
+      process.env.STRIPE_PRICE_CREATOR_MONTHLY) &&
+      (process.env.STRIPE_STUDIO_MONTHLY_PRICE_ID ||
+        process.env.STRIPE_PRICE_STUDIO_MONTHLY)
   );
 
   const channels: LaunchChannelCheck[] = CHANNEL_APPROVAL_CATALOG.map((item) => {

@@ -61,7 +61,11 @@ import { store } from './store';
 
 dotenv.config();
 
-const UPLOAD_DIR = path.resolve(__dirname, '../uploads');
+const UPLOAD_DIR =
+  process.env.OMNIPOST_UPLOAD_DIR?.trim() ||
+  (process.env.RAILWAY_VOLUME_MOUNT_PATH
+    ? path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, 'uploads')
+    : path.resolve(__dirname, '../uploads'));
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
