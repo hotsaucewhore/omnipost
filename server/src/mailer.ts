@@ -18,13 +18,20 @@ export async function sendTransactionalEmail(params: {
     .toString('hex')}`;
   const resendKey = process.env.RESEND_API_KEY;
   const fromAddr =
-    process.env.EMAIL_FROM || 'OmniPost Studio <notifications@omnipost.app>';
+    process.env.EMAIL_FROM || 'OmniPost Studio <noreply@omnipoststudio.com>';
 
   let deliveryMode: EmailOutboxItem['deliveryMode'] = 'local_outbox';
 
   if (resendKey) {
+    const htmlPayload =
+      params.htmlBody ||
+      `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: #181816; line-height: 1.6; max-width: 520px;">${params.textBody
+        .split('\n')
+        .map((line) => `<p style="margin: 0 0 12px;">${line}</p>`)
+        .join('')}</div>`;
+
     try {
-      const res = await fetch('https://api.resend.com/emails', {
+      let res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -35,15 +42,30 @@ export async function sendTransactionalEmail(params: {
           to: [params.toEmail],
           subject: params.subject,
           text: params.textBody,
-          html:
-            params.htmlBody ||
-            `<div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: #181816; line-height: 1.6; max-width: 520px;">${params.textBody
-              .split('\n')
-              .map((line) => `<p style="margin: 0 0 12px;">${line}</p>`)
-              .join('')}</div>`,
+          html: htmlPayload,
         }),
         signal: AbortSignal.timeout(6000),
       });
+
+      // Fallback to onboarding@resend.dev if custom domain DNS verification is still propagating
+      if (res.status === 403 && !fromAddr.includes('onboarding@resend.dev')) {
+        res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: 'OmniPost Studio <onboarding@resend.dev>',
+            to: [params.toEmail],
+            subject: params.subject,
+            text: params.textBody,
+            html: htmlPayload,
+          }),
+          signal: AbortSignal.timeout(6000),
+        });
+      }
+
       if (res.ok) {
         deliveryMode = 'resend_live';
       }
