@@ -45,12 +45,6 @@ const OAUTH_SCOPES_TABLE = [
       'Post text, media, and immediate self-reply links on the authenticated X account.',
   },
   {
-    provider: 'LinkedIn (Posts API)',
-    scopes: 'openid, profile, w_member_social',
-    purpose:
-      'Publish text, multi-image carousels, and videos to the authenticated member profile.',
-  },
-  {
     provider: 'Bluesky (AT Protocol)',
     scopes: 'App Password session (com.atproto.repo.createRecord)',
     purpose:
@@ -270,7 +264,7 @@ export default function PrivacyPolicyScreen() {
               You have complete control over your data at all times:{'\n'}
               1. Disconnect a single channel: Open Accounts in OmniPost and
               click Disconnect next to TikTok, Instagram, YouTube, Facebook, X,
-              Threads, Bluesky, or LinkedIn. Its stored OAuth tokens are erased
+              Threads, or Bluesky. Its stored OAuth tokens are erased
               immediately.{'\n'}
               2. Delete scheduled/published records: Open Queue and click Delete
               on any draft or scheduled post to purge its media files from the

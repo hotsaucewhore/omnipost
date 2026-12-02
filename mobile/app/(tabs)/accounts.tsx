@@ -154,7 +154,7 @@ export default function AccountsManagerScreen() {
               <Text
                 style={[styles.planCapSub, { color: palette.textSecondary }]}
               >
-                Upgrade to Creator ($12/mo) to connect all 8 platform groups in
+                Upgrade to Creator ($12/mo) to connect all 7 platform groups in
                 this workspace.
               </Text>
             </View>
@@ -549,7 +549,7 @@ export default function AccountsManagerScreen() {
           <Text style={[styles.devNote, { color: palette.textSecondary }]}>
             Bluesky can be connected live above using an App Password with zero
             platform review wait. For TikTok, Instagram, YouTube, Facebook, X,
-            Threads, and LinkedIn OAuth, add your client keys in `server/.env`.
+            and Threads OAuth, add your client keys in `server/.env`.
           </Text>
         )}
       </ScrollView>

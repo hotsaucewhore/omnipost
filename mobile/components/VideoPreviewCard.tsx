@@ -81,8 +81,7 @@ export function VideoPreviewCard({
   const isMicroblogChannel =
     previewId === 'x' ||
     previewId === 'threads' ||
-    previewId === 'bluesky' ||
-    previewId === 'linkedin';
+    previewId === 'bluesky';
 
   const isVerticalVideoFeed =
     postKind === 'video' &&

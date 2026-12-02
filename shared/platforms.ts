@@ -6,8 +6,7 @@ export type PlatformId =
   | 'facebook_video'
   | 'x'
   | 'threads'
-  | 'bluesky'
-  | 'linkedin';
+  | 'bluesky';
 
 export type AccountGroupId =
   | 'tiktok'
@@ -16,8 +15,7 @@ export type AccountGroupId =
   | 'facebook'
   | 'x'
   | 'threads'
-  | 'bluesky'
-  | 'linkedin';
+  | 'bluesky';
 
 export type PostKind = 'video' | 'photo' | 'text';
 
@@ -74,7 +72,7 @@ export const PLAN_TIERS: Record<PlanTierId, PlanTierSpec> = {
     fullAnalyticsHistory: true,
     allowsClientApprovals: false,
     features: [
-      'All 8 platform groups (9 destinations)',
+      'All 7 platform groups (8 destinations)',
       'Unlimited video, 35-photo & text posts',
       'Built-in video trim, 9:16 reframe & covers',
       'Auto first-comment links & saved presets',
@@ -400,29 +398,6 @@ export const PLATFORM_SPECS: Record<PlatformId, PlatformSpec> = {
     supportsCustomThumbnail: false,
     envKeysRequired: ['BLUESKY_IDENTIFIER', 'BLUESKY_APP_PASSWORD'],
   },
-  linkedin: {
-    id: 'linkedin',
-    accountGroup: 'linkedin',
-    name: 'LinkedIn',
-    shortName: 'LinkedIn',
-    category: 'social_feed',
-    brandColor: '#0A66C2',
-    accentBg: '#0F2136',
-    idealAspect: 'both',
-    supportsVideo: true,
-    supportsPhotos: true,
-    maxPhotos: 20,
-    supportsTextOnly: true,
-    supportsFirstComment: true,
-    minDurationSec: 3,
-    maxDurationSec: 900, // 15 min LinkedIn API limit
-    titleRequired: false,
-    maxCaptionChars: 3000,
-    captionLabel: 'Post',
-    truncationPreviewChars: 210,
-    supportsCustomThumbnail: true,
-    envKeysRequired: ['LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET'],
-  },
 };
 
 export const PLATFORM_ORDER: PlatformId[] = [
@@ -434,7 +409,6 @@ export const PLATFORM_ORDER: PlatformId[] = [
   'x',
   'threads',
   'bluesky',
-  'linkedin',
 ];
 
 export interface AccountGroupSpec {
@@ -510,15 +484,6 @@ export const ACCOUNT_GROUPS: AccountGroupSpec[] = [
     unlocksPlatforms: ['bluesky'],
     defaultSandboxHandle: '@creator.bsky.social',
     defaultSandboxName: 'Creator Studio Bluesky',
-  },
-  {
-    id: 'linkedin',
-    name: 'LinkedIn',
-    providerLabel: 'LinkedIn Posts API (Text, Multi-Image & Video)',
-    brandColor: '#0A66C2',
-    unlocksPlatforms: ['linkedin'],
-    defaultSandboxHandle: 'Creator Studio',
-    defaultSandboxName: 'Creator Studio LinkedIn',
   },
 ];
 
@@ -745,10 +710,6 @@ export function createDefaultOverrides(): Record<PlatformId, PlatformOverride> {
       enabled: false,
       useCustomText: false,
     },
-    linkedin: {
-      enabled: false,
-      useCustomText: false,
-    },
   };
 }
 
@@ -800,7 +761,6 @@ export function recommendPlatformsForVideo(
       x: video.durationSec <= 140,
       threads: true,
       bluesky: true,
-      linkedin: false,
     };
   }
 
@@ -814,7 +774,6 @@ export function recommendPlatformsForVideo(
       x: false,
       threads: video.durationSec <= 300,
       bluesky: false,
-      linkedin: video.durationSec <= 900,
     };
   }
 
@@ -827,7 +786,6 @@ export function recommendPlatformsForVideo(
     x: video.durationSec <= 140,
     threads: video.durationSec <= 300,
     bluesky: video.durationSec <= 180,
-    linkedin: video.durationSec <= 900,
   };
 }
 
@@ -848,7 +806,6 @@ export function recommendPlatformsForPost(
       x: true,
       threads: true,
       bluesky: true,
-      linkedin: true,
     };
   }
   // Text-only post
@@ -861,7 +818,6 @@ export function recommendPlatformsForPost(
     x: true,
     threads: true,
     bluesky: true,
-    linkedin: true,
   };
 }
 
@@ -920,8 +876,7 @@ export function resolvePlatformText(
     platformId === 'instagram_reels' ||
     platformId === 'x' ||
     platformId === 'threads' ||
-    platformId === 'bluesky' ||
-    platformId === 'linkedin'
+    platformId === 'bluesky'
   ) {
     const parts: string[] = [];
     if (rawTitle) parts.push(rawTitle);

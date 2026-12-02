@@ -84,7 +84,6 @@ export const PLATFORM_ICONS: Record<PlatformId, IoniconName> = {
   x: 'logo-x',
   threads: 'at',
   bluesky: 'cloud',
-  linkedin: 'logo-linkedin',
 };
 
 export const ACCOUNT_GROUP_ICONS: Record<AccountGroupId, IoniconName> = {
@@ -95,5 +94,4 @@ export const ACCOUNT_GROUP_ICONS: Record<AccountGroupId, IoniconName> = {
   x: 'logo-x',
   threads: 'at',
   bluesky: 'cloud',
-  linkedin: 'logo-linkedin',
 };

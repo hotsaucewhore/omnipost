@@ -2,7 +2,6 @@ import { AccountGroupId } from '../../../shared/platforms';
 import { blueskyAdapter } from './bluesky';
 import { facebookAdapter } from './facebook';
 import { instagramAdapter } from './instagram';
-import { linkedinAdapter } from './linkedin';
 import { threadsAdapter } from './threads';
 import { tiktokAdapter } from './tiktok';
 import { PlatformAdapter } from './types';
@@ -17,5 +16,4 @@ export const ADAPTER_REGISTRY: Record<AccountGroupId, PlatformAdapter> = {
   x: xAdapter,
   threads: threadsAdapter,
   bluesky: blueskyAdapter,
-  linkedin: linkedinAdapter,
 };

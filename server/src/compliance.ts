@@ -44,7 +44,7 @@ export function renderPrivacyHtml(): string {
       <li><strong>YouTube Data API v3:</strong> <code>https://www.googleapis.com/auth/youtube.upload</code> and <code>https://www.googleapis.com/auth/youtube.readonly</code> — used exclusively to upload user-selected Shorts and long-form videos to the user's own channel and display the connected channel title and ID.</li>
       <li><strong>Instagram, Facebook &amp; Threads (Meta):</strong> <code>instagram_basic</code>, <code>instagram_content_publish</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>, <code>business_management</code>, <code>threads_basic</code>, <code>threads_content_publish</code> — used strictly to connect managed Pages/accounts and publish user-initiated Reels, carousels, videos, and posts.</li>
       <li><strong>TikTok Content Posting API:</strong> <code>user.info.basic</code>, <code>video.publish</code>, <code>video.upload</code> — used to display account identity and publish user-initiated videos.</li>
-      <li><strong>X, LinkedIn &amp; Bluesky:</strong> used strictly to publish user-composed posts and optional first-comment replies.</li>
+      <li><strong>X &amp; Bluesky:</strong> used strictly to publish user-composed posts, threads, and optional first-comment replies.</li>
     </ul>
 
     <h2>2. Data Protection &amp; Security Mechanisms for Sensitive Data</h2>
@@ -99,7 +99,7 @@ export function renderTermsHtml(): string {
     <p>You retain 100% ownership of all videos, photos, captions, and brand assets uploaded to OmniPost. You grant OmniPost only the technical right to transcode and transmit your content to the channels you select.</p>
 
     <h2>2. Upstream Platform Terms</h2>
-    <p>When connecting channels, you also agree to abide by the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>, Meta Terms of Service, TikTok Terms of Service, X User Agreement, LinkedIn User Agreement, and Bluesky Social Terms of Service.</p>
+    <p>When connecting channels, you also agree to abide by the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>, Meta Terms of Service, TikTok Terms of Service, X User Agreement, and Bluesky Social Terms of Service.</p>
 
     <h2>3. Subscriptions & Cancellation</h2>
     <p>Starter ($0) is free. Paid Creator ($12/mo) and Studio ($29/mo) subscriptions are billed via Stripe and can be canceled or downgraded anytime inside Plans & Billing.</p>

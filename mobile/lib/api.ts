@@ -671,7 +671,6 @@ export async function fetchAccountsAndStatus(
         x: false,
         threads: false,
         bluesky: false,
-        linkedin: false,
       },
       relayOnline: false,
     };

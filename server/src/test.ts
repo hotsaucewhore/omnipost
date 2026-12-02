@@ -265,7 +265,7 @@ async function runTests() {
     });
     assert.strictEqual(delRes.status, 200);
 
-    console.log('6. Testing Text-Only & Photo Carousel cross-posting across X, Threads, Bluesky, LinkedIn & Instagram...');
+    console.log('6. Testing Text-Only & Photo Carousel cross-posting across X, Threads, Bluesky, Facebook & Instagram...');
     const textOverrides = createDefaultOverrides();
     textOverrides.tiktok.enabled = false;
     textOverrides.instagram_reels.enabled = false;
@@ -275,7 +275,6 @@ async function runTests() {
     textOverrides.x.enabled = true;
     textOverrides.threads.enabled = true;
     textOverrides.bluesky.enabled = true;
-    textOverrides.linkedin.enabled = true;
 
     const textRes = await fetch(`${baseUrl}/api/jobs`, {
       method: 'POST',
@@ -304,7 +303,6 @@ async function runTests() {
     photoOverrides.x.enabled = true;
     photoOverrides.threads.enabled = true;
     photoOverrides.bluesky.enabled = true;
-    photoOverrides.linkedin.enabled = true;
     const fifteenPhotos = Array.from({ length: 15 }, (_, idx) => ({
       id: `p_${idx + 1}`,
       fileName: `slide_${idx + 1}.jpg`,
@@ -1125,7 +1123,7 @@ async function runTests() {
           },
           {
             caption:
-              'Long essay note that exceeds 300 characters so the batch scheduler automatically creates tightened custom overrides for X and Bluesky while keeping full length on LinkedIn and Threads: ' +
+              'Long essay note that exceeds 300 characters so the batch scheduler automatically creates tightened custom overrides for X and Bluesky while keeping full length on Facebook and Threads: ' +
               'A'.repeat(210),
             scheduledAt: weekdaySlots[2],
           },
@@ -1341,7 +1339,7 @@ async function runTests() {
     assert.strictEqual(readyRes.status, 200);
     const readyJson: any = await readyRes.json();
     assert.strictEqual(readyJson.readiness.storageEngine, 'sqlite-wal');
-    assert.strictEqual(readyJson.readiness.channels.length, 8);
+    assert.strictEqual(readyJson.readiness.channels.length, 7);
     assert.strictEqual(readyJson.readiness.channels[0].groupId, 'bluesky');
     assert.strictEqual(readyJson.readiness.channels[0].liveReady, true);
 
@@ -1522,15 +1520,15 @@ async function runTests() {
     };
     const reachOverrides = createDefaultOverrides();
     reachOverrides.x.enabled = true;
-    reachOverrides.linkedin.enabled = true;
+    reachOverrides.facebook_video.enabled = true;
     const diag = detectReachOpportunities(reachDraft, reachOverrides, [
       'x',
-      'linkedin',
+      'facebook_video',
     ]);
     assert.strictEqual(diag.hasOptimizations, true);
     const optimized = optimizeDraftForReach(reachDraft, reachOverrides, [
       'x',
-      'linkedin',
+      'facebook_video',
     ]);
     assert.ok(
       !optimized.nextMaster.caption.includes('https://omnipoststudio.com/changelog'),
@@ -1557,7 +1555,7 @@ async function runTests() {
     const splitRes = splitCaptionIntoThread(longEssay, 240);
     assert.strictEqual(splitRes.threadSteps.length, 2);
 
-    // 24b. Multi-Post Thread fan-out (chained on X/Threads/Bluesky, joined on LinkedIn)
+    // 24b. Multi-Post Thread fan-out (chained on X/Threads/Bluesky, joined on Facebook)
     const threadOverrides = createDefaultOverrides();
     for (const k of Object.keys(threadOverrides) as Array<
       keyof typeof threadOverrides
@@ -1567,7 +1565,7 @@ async function runTests() {
     threadOverrides.x.enabled = true;
     threadOverrides.threads.enabled = true;
     threadOverrides.bluesky.enabled = true;
-    threadOverrides.linkedin.enabled = true;
+    threadOverrides.facebook_video.enabled = true;
 
     const threadCreateRes = await fetch(`${baseUrl}/api/jobs`, {
       method: 'POST',
@@ -1610,7 +1608,7 @@ async function runTests() {
     assert.strictEqual(threadJobDone.results.x.threadPostsCount, 3);
     assert.strictEqual(threadJobDone.results.threads.threadPostsCount, 3);
     assert.strictEqual(threadJobDone.results.bluesky.threadPostsCount, 3);
-    assert.strictEqual(threadJobDone.results.linkedin.status, 'published');
+    assert.strictEqual(threadJobDone.results.facebook_video.status, 'published');
 
     // 24c. .mov / .webm container detection & -14 LUFS audio badge
     assert.strictEqual(

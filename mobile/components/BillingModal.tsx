@@ -336,7 +336,7 @@ export function BillingModal() {
                 <Text style={[styles.usageValue, { color: palette.text }]}>
                   {usage.accountsInActiveWorkspace} /{' '}
                   {usage.maxAccountsPerWorkspace === null
-                    ? 'All 8'
+                    ? 'All 7'
                     : usage.maxAccountsPerWorkspace}
                 </Text>
               </View>

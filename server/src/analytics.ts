@@ -462,7 +462,7 @@ export function createSeededPublishedJobs(): PublishJob[] {
       hashtags: 'audio podcasting behindthescenes',
       firstComment:
         'Download the EQ preset file -> https://studio.example.com/audio-preset',
-      platforms: ['instagram_reels', 'linkedin', 'x', 'threads', 'bluesky'],
+      platforms: ['instagram_reels', 'x', 'threads', 'bluesky'],
     }),
     buildPublishedJobSeed({
       id: 'job_seed_ws_default_3',
@@ -475,7 +475,7 @@ export function createSeededPublishedJobs(): PublishJob[] {
       hashtags: 'creatorworkflow productivity',
       firstComment:
         'Read our publishing checklist -> https://studio.example.com/checklist',
-      platforms: ['x', 'linkedin', 'threads', 'bluesky', 'facebook_video'],
+      platforms: ['x', 'threads', 'bluesky', 'facebook_video'],
     }),
     buildPublishedJobSeed({
       id: 'job_seed_ws_personal_1',
@@ -630,7 +630,7 @@ export function createSeededCalendarPipelineJobs(): PublishJob[] {
       hashtags: 'cinematography lighting setup',
       firstComment:
         'Download the PDF lighting plot -> https://studio.example.com/plot',
-      platforms: ['instagram_reels', 'linkedin', 'threads', 'bluesky'],
+      platforms: ['instagram_reels', 'x', 'threads', 'bluesky'],
       approval: {
         shareToken: 'rev_demo_lighting_carousel',
         status: 'pending',
@@ -648,7 +648,7 @@ export function createSeededCalendarPipelineJobs(): PublishJob[] {
       caption:
         'Batching all next week’s cross-posts on Friday afternoon frees up Monday for actual creative work.',
       hashtags: 'creatorworkflow buildinpublic',
-      platforms: ['x', 'linkedin', 'threads', 'bluesky'],
+      platforms: ['x', 'threads', 'bluesky'],
     }),
     makeScheduledOrDraft({
       id: 'job_seed_draft_1',
@@ -660,7 +660,7 @@ export function createSeededCalendarPipelineJobs(): PublishJob[] {
         'Color grading LUT notes + before/after stills (ready to drop onto an open calendar day).',
       hashtags: 'colorgrading filmmaking',
       firstComment: 'Free LUT pack -> https://studio.example.com/luts',
-      platforms: ['x', 'threads', 'bluesky', 'linkedin'],
+      platforms: ['x', 'threads', 'bluesky'],
     }),
     makeScheduledOrDraft({
       id: 'job_seed_personal_sched_1',

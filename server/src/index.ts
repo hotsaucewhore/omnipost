@@ -355,7 +355,6 @@ export function createApp() {
     x: ADAPTER_REGISTRY.x.isLiveConfigured(),
     threads: ADAPTER_REGISTRY.threads.isLiveConfigured(),
     bluesky: ADAPTER_REGISTRY.bluesky.isLiveConfigured(),
-    linkedin: ADAPTER_REGISTRY.linkedin.isLiveConfigured(),
   });
 
   const resolveRequestUser = (
@@ -1076,7 +1075,7 @@ export function createApp() {
         res.status(402).json({
           code: 'PLAN_LIMIT_REACHED',
           requiredTier: 'creator',
-          error: `Starter includes up to ${usage.maxAccountsPerWorkspace} connected channels. Upgrade to Creator ($12/mo) to connect all 8 platforms.`,
+          error: `Starter includes up to ${usage.maxAccountsPerWorkspace} connected channels. Upgrade to Creator ($12/mo) to connect all 7 platforms.`,
         });
         return;
       }
@@ -1125,7 +1124,7 @@ export function createApp() {
         res.status(402).json({
           code: 'PLAN_LIMIT_REACHED',
           requiredTier: 'creator',
-          error: `Starter includes up to ${usage.maxAccountsPerWorkspace} connected channels. Upgrade to Creator ($12/mo) to connect all 8 platforms.`,
+          error: `Starter includes up to ${usage.maxAccountsPerWorkspace} connected channels. Upgrade to Creator ($12/mo) to connect all 7 platforms.`,
         });
         return;
       }

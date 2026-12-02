@@ -130,8 +130,7 @@ export default function TermsOfServiceScreen() {
               • Meta Terms of Service, Instagram Terms of Use, and Threads
               Supplemental Terms{'\n'}
               • TikTok Terms of Service and Community Guidelines{'\n'}
-              • X User Agreement, LinkedIn User Agreement, and Bluesky Social
-              Terms of Service
+              • X User Agreement and Bluesky Social Terms of Service
             </Text>
             <Pressable
               onPress={() =>

@@ -138,42 +138,6 @@ export async function requestProviderTokenRefresh(
       };
     }
 
-    case 'linkedin': {
-      if (
-        !process.env.LINKEDIN_CLIENT_ID ||
-        !process.env.LINKEDIN_CLIENT_SECRET
-      ) {
-        return null;
-      }
-      const body = new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: account.refreshToken,
-        client_id: process.env.LINKEDIN_CLIENT_ID,
-        client_secret: process.env.LINKEDIN_CLIENT_SECRET,
-      });
-      const res = await fetch(
-        'https://www.linkedin.com/oauth/v2/accessToken',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: body.toString(),
-        }
-      );
-      const json: any = await res.json();
-      if (!res.ok || !json.access_token) {
-        throw new Error(
-          json?.error_description || 'LinkedIn token refresh failed'
-        );
-      }
-      return {
-        accessToken: json.access_token,
-        refreshToken: json.refresh_token || account.refreshToken,
-        expiresAt: new Date(
-          Date.now() + Number(json.expires_in || 5184000) * 1000
-        ).toISOString(),
-      };
-    }
-
     default:
       return null;
   }

@@ -52,7 +52,7 @@ const DEMO_SCENARIOS: Record<
       'youtube_shorts',
       'youtube_long',
       'x',
-      'linkedin',
+      'threads',
     ],
     adaptationNotes: [
       {
@@ -72,13 +72,13 @@ const DEMO_SCENARIOS: Record<
   carousel: {
     label: 'Multi-photo carousel',
     mediaTag: '14 slides attached · 4:5 portrait',
-    mediaDetail: '14/20 slides on IG, LinkedIn & Threads · First 4 sent on X',
+    mediaDetail: '14/20 slides on IG, Threads & Facebook · First 4 sent on X',
     caption:
       'Fourteen small details from our Q3 product teardown — swipe through the before & after screens.',
     hashtags: '#productdesign #teardown #ux',
     firstComment:
       'Download the annotated Figma file -> https://studio.example.com/teardown',
-    enabled: ['instagram_reels', 'linkedin', 'threads', 'tiktok', 'x', 'bluesky'],
+    enabled: ['instagram_reels', 'threads', 'tiktok', 'x', 'bluesky'],
     adaptationNotes: [
       {
         platform: 'instagram_reels',
@@ -96,14 +96,14 @@ const DEMO_SCENARIOS: Record<
   },
   text: {
     label: 'Text + 1st-comment link',
-    mediaTag: 'Text-only dispatch · 5 feed channels',
+    mediaTag: 'Text-only dispatch · 4 feed channels',
     mediaDetail: 'Main post kept link-free so feed distribution stays unthrottled',
     caption:
-      'Publishing across five networks used to mean five browser tabs and twenty minutes of copy-pasting. Now it takes forty seconds.',
+      'Publishing across four networks used to mean four browser tabs and twenty minutes of copy-pasting. Now it takes forty seconds.',
     hashtags: '#buildinpublic #indieweb',
     firstComment:
       'Read the full write-up here -> https://notes.example.com/workflow',
-    enabled: ['x', 'threads', 'bluesky', 'linkedin', 'facebook_video'],
+    enabled: ['x', 'threads', 'bluesky', 'facebook_video'],
     adaptationNotes: [
       {
         platform: 'x',
@@ -114,8 +114,8 @@ const DEMO_SCENARIOS: Record<
         note: '172 / 300 chars · AT Protocol root + reply record linked',
       },
       {
-        platform: 'linkedin',
-        note: 'Link kept out of main post body · Posted in 1st comment',
+        platform: 'threads',
+        note: 'Link kept out of main post body · Posted in 1st reply',
       },
     ],
   },
@@ -320,7 +320,7 @@ export function LandingPage({ onOpenAuth }: Props) {
               </Text>
 
               <Text style={[styles.heroHeadline, { color: palette.text }]}>
-                Upload once. Publish to every channel without opening eight apps.
+                Upload once. Publish to every channel without opening seven apps.
               </Text>
 
               <Text
@@ -666,17 +666,17 @@ export function LandingPage({ onOpenAuth }: Props) {
                 >
                   Keep personal, company, and agency client accounts completely
                   separate—and see which channel drove the most views, replies,
-                  and link clicks per post without checking eight apps.
+                  and link clicks per post without checking seven apps.
                 </Text>
               </View>
             </View>
           </View>
 
-          {/* 3. Factual 9-Destination Specification Matrix */}
+          {/* 3. Factual 8-Destination Specification Matrix */}
           <View style={{ gap: 12 }}>
             <View style={{ gap: 3 }}>
               <Text style={[styles.sectionTitle, { color: palette.text }]}>
-                Nine destinations, direct official APIs
+                Eight destinations, direct official APIs
               </Text>
               <Text
                 style={[styles.sectionSub, { color: palette.textSecondary }]}

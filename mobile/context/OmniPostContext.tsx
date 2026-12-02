@@ -331,7 +331,6 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
     x: false,
     threads: false,
     bluesky: false,
-    linkedin: false,
   });
   const [relayOnline, setRelayOnline] = useState<boolean>(true);
   const [presets, setPresets] = useState<ContentPreset[]>([]);

@@ -1299,7 +1299,7 @@ export default function CreateStudioScreen() {
                     { color: palette.textMuted },
                   ]}
                 >
-                  Up to 20 slides on Instagram, LinkedIn, Threads & Facebook · 35 on TikTok · first 4 on X & Bluesky
+                  Up to 20 slides on Instagram, Threads & Facebook · 35 on TikTok · first 4 on X & Bluesky
                 </Text>
               </View>
 

@@ -44,7 +44,7 @@ export function createSeededInboxComments(): SocialCommentItem[] {
       workspaceId: DEFAULT_WORKSPACE_ID,
       jobId: 'job_seed_ws_default_2',
       postTitle: 'Three small changes we made to our audio chain',
-      platformId: 'linkedin',
+      platformId: 'threads',
       authorName: 'Priya Nair',
       authorHandle: '@priyanair',
       body: 'Slide 3’s 320Hz cut saved our podcast mix this morning — appreciate you sharing actual numbers.',

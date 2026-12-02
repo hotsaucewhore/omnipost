@@ -174,7 +174,7 @@ function buildDemoAccountsForWorkspace(
       ? group.defaultSandboxHandle
       : group.id === 'bluesky'
       ? `@${slug}.bsky.social`
-      : group.id === 'facebook' || group.id === 'linkedin'
+      : group.id === 'facebook'
       ? workspaceName
       : `@${slug}.${group.id.slice(0, 3)}`;
 
@@ -439,6 +439,60 @@ class SqliteStore {
     this.ensureBioInboxAndEvergreenSeeded();
     this.ensureCommercialOpsAndVaultSeeded();
     this.ensureSyntheticMetricsPurged();
+    this.ensureLinkedInPurged();
+  }
+
+  private ensureLinkedInPurged() {
+    const flag = this.db
+      .prepare("SELECT value FROM meta WHERE key = 'removed_linkedin_v1'")
+      .get() as { value: string } | undefined;
+    if (flag?.value === '1') return;
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare("DELETE FROM accounts WHERE platform_group = 'linkedin'")
+        .run();
+
+      this.db
+        .prepare(
+          `DELETE FROM inbox_comments WHERE payload_json LIKE '%"platformId":"linkedin"%'`
+        )
+        .run();
+
+      const jobRows = this.db
+        .prepare(
+          `SELECT id, payload_json FROM jobs WHERE payload_json LIKE '%linkedin%'`
+        )
+        .all() as { id: string; payload_json: string }[];
+
+      for (const row of jobRows) {
+        try {
+          const job = JSON.parse(row.payload_json) as Record<string, any>;
+          let changed = false;
+          if (job.overrides && 'linkedin' in job.overrides) {
+            delete job.overrides.linkedin;
+            changed = true;
+          }
+          if (job.results && 'linkedin' in job.results) {
+            delete job.results.linkedin;
+            changed = true;
+          }
+          if (changed) {
+            this.db
+              .prepare('UPDATE jobs SET payload_json = ? WHERE id = ?')
+              .run(JSON.stringify(job), row.id);
+          }
+        } catch {
+          // Ignore malformed row
+        }
+      }
+
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO meta (key, value) VALUES ('removed_linkedin_v1', '1')"
+        )
+        .run();
+    });
   }
 
   private ensureSyntheticMetricsPurged() {

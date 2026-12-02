@@ -114,7 +114,6 @@ export async function runSandboxPublish(
     x: `https://x.com/${cleanHandle}/status/${Date.now()}`,
     threads: `https://www.threads.net/@${cleanHandle}/post/${shortId}`,
     bluesky: `https://bsky.app/profile/${cleanHandle}/post/${shortId}`,
-    linkedin: `https://www.linkedin.com/feed/update/urn:li:share:${Date.now()}/`,
   };
 
   return {

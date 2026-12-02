@@ -34,14 +34,6 @@ const CHANNEL_APPROVAL_CATALOG: Array<{
     developerPortalUrl: 'https://console.cloud.google.com/apis/credentials',
   },
   {
-    groupId: 'linkedin',
-    name: 'LinkedIn ("Share on LinkedIn")',
-    approvalSpeed: 'Fast · Typically auto-approved in <24h',
-    authKind: 'oauth2',
-    envKeys: ['LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET'],
-    developerPortalUrl: 'https://www.linkedin.com/developers/apps',
-  },
-  {
     groupId: 'x',
     name: 'X (API v2 OAuth 2.0 PKCE)',
     approvalSpeed: 'Same day · Instant once developer tier is active',
