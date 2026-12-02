@@ -1595,6 +1595,26 @@ export async function importUrlPreviewApi(
   return json.preview;
 }
 
+export async function importRemoteVideoUrlApi(params: {
+  videoUrl: string;
+  workspaceId?: string;
+  label?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}): Promise<{ video: VideoAssetMeta; asset: MediaVaultAsset }> {
+  const res = await fetch(`${SERVER_BASE_URL}/api/import/video-url`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params),
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not import remote video clip.');
+  }
+  return json;
+}
+
 export async function importRssFeedApi(
   feedUrl: string
 ): Promise<ImportedRssFeed> {

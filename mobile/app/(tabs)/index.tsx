@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -45,6 +45,7 @@ import { VideoPreviewCard } from '../../components/VideoPreviewCard';
 import { PLATFORM_ICONS } from '../../constants/theme';
 import { useOmniPost } from '../../context/OmniPostContext';
 import {
+  importRemoteVideoUrlApi,
   importUrlPreviewApi,
   PlanLimitError,
   submitPublishJob,
@@ -248,6 +249,16 @@ async function probeWebImageFile(file: File, idx: number): Promise<PhotoAssetMet
 
 export default function CreateStudioScreen() {
   const router = useRouter();
+  const queryParams = useLocalSearchParams<{
+    importVideo?: string;
+    title?: string;
+    caption?: string;
+    hashtags?: string;
+    durationSec?: string;
+    width?: string;
+    height?: string;
+  }>();
+  const consumedImportRef = useRef<string | null>(null);
   const { width: viewportWidth } = useWindowDimensions();
   const isWide = viewportWidth >= 900;
 
@@ -332,6 +343,71 @@ export default function CreateStudioScreen() {
     setSubmitError(null);
     setPrefillScheduleIso(null);
   }, [prefillScheduleIso, setPrefillScheduleIso]);
+
+  // 1-Click ClipForge / Remote Clip Deep-Link Bridge (?importVideo=https://...&title=...&caption=...)
+  useEffect(() => {
+    const incomingVideoUrl =
+      typeof queryParams.importVideo === 'string'
+        ? queryParams.importVideo.trim()
+        : '';
+    if (!incomingVideoUrl || consumedImportRef.current === incomingVideoUrl) {
+      return;
+    }
+    consumedImportRef.current = incomingVideoUrl;
+
+    setImportingUrl(true);
+    setSubmitError(null);
+    void importRemoteVideoUrlApi({
+      videoUrl: incomingVideoUrl,
+      workspaceId: activeWorkspace.id,
+      label:
+        typeof queryParams.title === 'string' ? queryParams.title : undefined,
+      width: queryParams.width ? Number(queryParams.width) : undefined,
+      height: queryParams.height ? Number(queryParams.height) : undefined,
+      durationSec: queryParams.durationSec
+        ? Number(queryParams.durationSec)
+        : undefined,
+    })
+      .then((res) => {
+        setPhotos([]);
+        setVideo(res.video);
+        setMaster((prev) => ({
+          ...prev,
+          title:
+            typeof queryParams.title === 'string' && queryParams.title.trim()
+              ? queryParams.title.trim().slice(0, 95)
+              : prev.title || res.video.fileName.replace(/\.[^.]+$/, ''),
+          caption:
+            typeof queryParams.caption === 'string' && queryParams.caption.trim()
+              ? queryParams.caption.trim()
+              : prev.caption,
+          hashtags:
+            typeof queryParams.hashtags === 'string' &&
+            queryParams.hashtags.trim()
+              ? queryParams.hashtags.trim()
+              : prev.hashtags,
+        }));
+        applyRecommendedSelection(res.video, []);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      })
+      .catch((err: any) => {
+        setSubmitError(err?.message || 'Could not import linked video clip.');
+      })
+      .finally(() => {
+        setImportingUrl(false);
+      });
+  }, [
+    queryParams.importVideo,
+    queryParams.title,
+    queryParams.caption,
+    queryParams.hashtags,
+    queryParams.width,
+    queryParams.height,
+    queryParams.durationSec,
+    activeWorkspace.id,
+  ]);
 
   const resetComposerBlank = () => {
     setVideo(null);
@@ -766,7 +842,7 @@ export default function CreateStudioScreen() {
                 color: palette.textSecondary,
               }}
             >
-              Import article, newsletter, shop, or YouTube URL
+              Import article, newsletter, shop, or direct .mp4/.mov clip URL
             </Text>
             <Pressable
               onPress={() =>
@@ -809,10 +885,24 @@ export default function CreateStudioScreen() {
             <Pressable
               disabled={!urlInput.trim() || importingUrl}
               onPress={async () => {
+                const targetUrl = urlInput.trim();
                 setImportingUrl(true);
                 setSubmitError(null);
                 try {
-                  const preview = await importUrlPreviewApi(urlInput.trim());
+                  if (/\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(targetUrl)) {
+                    const imported = await importRemoteVideoUrlApi({
+                      videoUrl: targetUrl,
+                      workspaceId: activeWorkspace.id,
+                    });
+                    setPhotos([]);
+                    setVideo(imported.video);
+                    applyRecommendedSelection(imported.video, []);
+                    setUrlImportOpen(false);
+                    setUrlInput('');
+                    return;
+                  }
+
+                  const preview = await importUrlPreviewApi(targetUrl);
                   setMaster((prev) => ({
                     title: preview.title.slice(0, 95) || prev.title,
                     caption: preview.suggestedCaption || prev.caption,

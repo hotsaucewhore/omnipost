@@ -2440,6 +2440,18 @@ class SqliteStore {
     return updated;
   }
 
+  listPublicBioSlugs(): Array<{ slug: string; updatedAt: string }> {
+    const rows = this.db
+      .prepare('SELECT slug, updated_at FROM bio_pages ORDER BY updated_at DESC')
+      .all() as { slug: string; updated_at: string }[];
+    return rows
+      .filter((r) => Boolean(r.slug))
+      .map((r) => ({
+        slug: String(r.slug),
+        updatedAt: String(r.updated_at || new Date().toISOString()),
+      }));
+  }
+
   getPublicBioPageBySlug(
     slug: string,
     trackView = false

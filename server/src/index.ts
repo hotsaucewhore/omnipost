@@ -49,7 +49,11 @@ import {
   renderPrivacyHtml,
   renderTermsHtml,
 } from './compliance';
-import { fetchAndExtractRss, fetchAndExtractUrl } from './importer';
+import {
+  downloadRemoteVideoClip,
+  fetchAndExtractRss,
+  fetchAndExtractUrl,
+} from './importer';
 import { buildLaunchReadinessReport } from './launchCheck';
 import { isResendConfigured, sendTransactionalEmail } from './mailer';
 import {
@@ -57,6 +61,11 @@ import {
   pickVariantForPlatform,
   prepareMediaVariants,
 } from './mediaProcessor';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  injectDynamicSeoHead,
+} from './seo';
 import { store } from './store';
 
 dotenv.config();
@@ -420,6 +429,28 @@ export function createApp() {
   app.get('/terms', (_req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.status(200).send(renderTermsHtml());
+  });
+
+  // --- SOCIAL SHARE PREVIEW CARD, ROBOTS.TXT & SITEMAP.XML ---
+  app.get('/og-card.png', (_req, res) => {
+    const ogPath = path.resolve(__dirname, '../public/og-card.png');
+    if (!fs.existsSync(ogPath)) {
+      res.status(404).send('OG image not found.');
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(ogPath);
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.status(200).send(buildRobotsTxt(resolvePublicServerOrigin(req)));
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.status(200).send(buildSitemapXml(resolvePublicServerOrigin(req)));
   });
 
   // Dynamic TikTok Developer Portal URL-Prefix Signature Verification (.txt)
@@ -1311,6 +1342,9 @@ export function createApp() {
               height: Number(rawPayload?.videoMeta?.height) || 1920,
               durationSec: Number(rawPayload?.videoMeta?.durationSec) || 30,
               thumbnailUri: rawPayload?.videoMeta?.thumbnailUri,
+              serverFilePath: rawPayload?.videoMeta?.serverFilePath
+                ? path.basename(String(rawPayload.videoMeta.serverFilePath))
+                : undefined,
               isSamplePreset: Boolean(rawPayload?.videoMeta?.isSamplePreset),
               edits: rawPayload?.videoMeta?.edits,
             }
@@ -1467,7 +1501,15 @@ export function createApp() {
           };
         }
 
-        const resolvedVideoPath = videoFile?.path ?? previousFiles.videoPath;
+        const preImportedCandidate = videoMeta?.serverFilePath
+          ? path.join(UPLOAD_DIR, path.basename(videoMeta.serverFilePath))
+          : undefined;
+        const resolvedVideoPath =
+          videoFile?.path ??
+          (preImportedCandidate && fs.existsSync(preImportedCandidate)
+            ? preImportedCandidate
+            : undefined) ??
+          previousFiles.videoPath;
         const resolvedPhotoPaths =
           photoFiles.length > 0
             ? photoFiles.map((f) => f.path)
@@ -2401,6 +2443,65 @@ export function createApp() {
     }
   });
 
+  // 1-Click Remote Video Clip Intake (e.g. from omnipost clips / ClipForge / direct .mp4/.mov/.webm URLs)
+  app.post('/api/import/video-url', async (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+
+    const rawVideoUrl = String(req.body?.videoUrl ?? '').trim();
+    if (!rawVideoUrl) {
+      res.status(400).json({ error: 'Provide a direct video clip URL.' });
+      return;
+    }
+
+    const wsId = resolveUserWorkspaceId(user, req.body?.workspaceId);
+
+    try {
+      const downloaded = await downloadRemoteVideoClip({
+        videoUrl: rawVideoUrl,
+        uploadDir: UPLOAD_DIR,
+      });
+
+      const width = Math.max(120, Number(req.body?.width) || 1080);
+      const height = Math.max(120, Number(req.body?.height) || 1920);
+      const durationSec = Math.max(1, Math.round(Number(req.body?.durationSec) || 30));
+      const publicOrigin = resolvePublicServerOrigin(req);
+      const publicVideoUri = `${publicOrigin}/uploads/${encodeURIComponent(
+        downloaded.savedFileName
+      )}`;
+
+      const asset = store.createMediaVaultAsset({
+        workspaceId: wsId,
+        kind: 'video',
+        label: String(req.body?.label || downloaded.originalFileName).slice(0, 80),
+        fileName: downloaded.originalFileName,
+        mimeType: downloaded.mimeType,
+        width,
+        height,
+        durationSec,
+        filePath: downloaded.filePath,
+      });
+
+      const video: VideoAssetMeta = {
+        uri: publicVideoUri,
+        serverFilePath: downloaded.savedFileName,
+        fileName: downloaded.originalFileName,
+        mimeType: downloaded.mimeType,
+        fileSizeBytes: downloaded.fileSizeBytes,
+        width,
+        height,
+        durationSec,
+        isSamplePreset: false,
+      };
+
+      res.status(201).json({ video, asset });
+    } catch (err: any) {
+      res.status(400).json({
+        error: err?.message || 'Could not import remote video clip.',
+      });
+    }
+  });
+
   app.post('/api/jobs/:id/evergreen', (req, res) => {
     const user = resolveRequestUser(req, res);
     if (!user) return;
@@ -2620,9 +2721,33 @@ export function createApp() {
         firstComment = firstComment || extracted.suggestedFirstComment;
       }
 
-      if (!caption && !title) {
+      let importedApiVideoMeta: VideoAssetMeta | null = null;
+      let importedApiVideoPath: string | undefined;
+
+      if (req.body?.videoUrl && String(req.body.videoUrl).trim()) {
+        const dl = await downloadRemoteVideoClip({
+          videoUrl: String(req.body.videoUrl).trim(),
+          uploadDir: UPLOAD_DIR,
+        });
+        importedApiVideoPath = dl.filePath;
+        importedApiVideoMeta = {
+          uri: `${resolvePublicServerOrigin(req)}/uploads/${encodeURIComponent(
+            dl.savedFileName
+          )}`,
+          serverFilePath: dl.savedFileName,
+          fileName: dl.originalFileName,
+          mimeType: dl.mimeType,
+          fileSizeBytes: dl.fileSizeBytes,
+          width: Number(req.body?.width) || 1080,
+          height: Number(req.body?.height) || 1920,
+          durationSec: Math.max(1, Math.round(Number(req.body?.durationSec) || 30)),
+          isSamplePreset: false,
+        };
+      }
+
+      if (!caption && !title && !importedApiVideoMeta) {
         res.status(400).json({
-          error: 'Provide caption text or a url to extract.',
+          error: 'Provide caption text, a url to extract, or a videoUrl clip.',
         });
         return;
       }
@@ -2646,7 +2771,7 @@ export function createApp() {
           : undefined;
 
       const overrides = createDefaultOverrides();
-      const rec = recommendPlatformsForPost(null, []);
+      const rec = recommendPlatformsForPost(importedApiVideoMeta, []);
       const linked = new Set(
         store.getPublicAccounts(auth.workspaceId).map((a) => a.platformGroup)
       );
@@ -2697,12 +2822,12 @@ export function createApp() {
           updatedAt: now,
           lifecycle,
           scheduledAt,
-          postKind: 'text',
+          postKind: importedApiVideoMeta ? 'video' : 'text',
           createdByName: 'API Automation',
           isEvergreen: Boolean(req.body?.isEvergreen),
-          video: null,
+          video: importedApiVideoMeta,
           master: {
-            title,
+            title: title || (importedApiVideoMeta ? importedApiVideoMeta.fileName : ''),
             caption,
             hashtags,
             firstComment,
@@ -2711,7 +2836,7 @@ export function createApp() {
           overrides,
           results,
         },
-        {}
+        importedApiVideoPath ? { videoPath: importedApiVideoPath } : {}
       );
 
       if (lifecycle === 'active') {
@@ -2793,26 +2918,29 @@ export function createApp() {
         req.path.startsWith('/api/') ||
         req.path.startsWith('/uploads/') ||
         req.path === '/privacy' ||
-        req.path === '/terms'
+        req.path === '/terms' ||
+        req.path === '/robots.txt' ||
+        req.path === '/sitemap.xml' ||
+        req.path === '/og-card.png'
       ) {
         next();
         return;
       }
       const gVerify = (process.env.GOOGLE_SITE_VERIFICATION || '').trim();
+      let cleanToken: string | undefined;
       if (gVerify) {
         const metaMatch = gVerify.match(/content=["']([^"']+)["']/i);
-        const cleanToken = metaMatch
+        cleanToken = metaMatch
           ? metaMatch[1]
           : gVerify.replace(/^google-site-verification=/i, '').trim();
-        const injected = rawIndexHtml.replace(
-          '<head>',
-          `<head><meta name="google-site-verification" content="${cleanToken}" />`
-        );
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.status(200).send(injected);
-        return;
       }
-      res.sendFile(indexHtmlPath);
+      const injected = injectDynamicSeoHead(rawIndexHtml, {
+        reqPath: req.path,
+        publicOrigin: resolvePublicServerOrigin(req),
+        googleVerificationToken: cleanToken,
+      });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.status(200).send(injected);
     });
   }
 

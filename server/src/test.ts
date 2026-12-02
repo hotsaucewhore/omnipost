@@ -1,5 +1,6 @@
 import './testEnv';
 import assert from 'assert';
+import http from 'http';
 import {
   classifyAspectRatio,
   computeBatchSlotIsos,
@@ -20,6 +21,7 @@ import {
   isNonStandardVideoContainer,
   normalizeSubtitleToSrt,
 } from './mediaProcessor';
+import { injectDynamicSeoHead } from './seo';
 import { isAccountTokenExpiring } from './tokenRefresher';
 
 async function sleep(ms: number) {
@@ -1707,6 +1709,78 @@ async function runTests() {
       await fetch(`${baseUrl}/api/bio/${defaultSlug}`)
     ).json();
     assert.strictEqual(bioVisible.bio.showPoweredByBadge, true);
+
+    console.log(
+      '25. Testing OpenGraph Card, Sitemap/Robots SEO & Remote Video Clip Intake Bridge...'
+    );
+    const ogRes = await fetch(`${baseUrl}/og-card.png`);
+    assert.strictEqual(ogRes.status, 200);
+    assert.strictEqual(ogRes.headers.get('content-type'), 'image/png');
+    const ogBuf = await ogRes.arrayBuffer();
+    assert.ok(ogBuf.byteLength > 10_000, 'og-card.png must serve non-empty PNG');
+
+    const robotsTxt = await (await fetch(`${baseUrl}/robots.txt`)).text();
+    assert.ok(robotsTxt.includes('Allow: /u/'));
+    assert.ok(robotsTxt.includes('Disallow: /review/'));
+    assert.ok(robotsTxt.includes('/sitemap.xml'));
+
+    const sitemapXml = await (await fetch(`${baseUrl}/sitemap.xml`)).text();
+    assert.ok(sitemapXml.includes('<urlset'));
+    assert.ok(sitemapXml.includes('/u/creatorstudio'));
+
+    const sampleHtml = '<!DOCTYPE html><html><head><title>App</title></head><body></body></html>';
+    const bioSeoHtml = injectDynamicSeoHead(sampleHtml, {
+      reqPath: '/u/creatorstudio',
+      publicOrigin: 'https://omnipoststudio.com',
+      googleVerificationToken: 'test_gsc_token',
+    });
+    assert.ok(bioSeoHtml.includes('Creator Studio (@creatorstudio)'));
+    assert.ok(
+      bioSeoHtml.includes('https://omnipoststudio.com/og-card.png')
+    );
+    assert.ok(bioSeoHtml.includes('test_gsc_token'));
+
+    const reviewSeoHtml = injectDynamicSeoHead(sampleHtml, {
+      reqPath: '/review/rev_demo_studio_walkthrough',
+      publicOrigin: 'https://omnipoststudio.com',
+    });
+    assert.ok(reviewSeoHtml.includes('noindex, nofollow'));
+    assert.ok(reviewSeoHtml.includes('Client Review'));
+
+    // Spin up ephemeral local HTTP clip server to verify POST /api/import/video-url
+    const fakeMp4Payload = Buffer.alloc(4096, 0x42);
+    const clipServer = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(fakeMp4Payload.byteLength),
+      });
+      res.end(fakeMp4Payload);
+    });
+    await new Promise<void>((resolve) => clipServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const clipAddr = clipServer.address() as { port: number };
+      const remoteClipUrl = `http://127.0.0.1:${clipAddr.port}/clipforge_cut_01.mp4`;
+
+      const importClipRes = await fetch(`${baseUrl}/api/import/video-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoUrl: remoteClipUrl,
+          workspaceId: 'ws_default',
+          label: 'ClipForge Highlight Cut',
+          width: 1080,
+          height: 1920,
+          durationSec: 34,
+        }),
+      });
+      assert.strictEqual(importClipRes.status, 201);
+      const importClipJson: any = await importClipRes.json();
+      assert.ok(importClipJson.video.serverFilePath);
+      assert.strictEqual(importClipJson.video.fileName, 'clipforge_cut_01.mp4');
+      assert.strictEqual(importClipJson.asset.kind, 'video');
+    } finally {
+      clipServer.close();
+    }
 
     console.log('✅ All OmniPost validation & server integration tests passed!');
   } finally {

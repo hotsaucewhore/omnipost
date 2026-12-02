@@ -1,3 +1,6 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import {
   ImportedRssFeed,
   ImportedRssItem,
@@ -341,4 +344,144 @@ export async function fetchAndExtractRss(
   }
   const xml = await res.text();
   return parseRssOrAtomXml(xml, parsed.toString());
+}
+
+export function isDirectVideoUrl(rawUrl: string): boolean {
+  return /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(rawUrl.trim());
+}
+
+function isBlockedVideoHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (
+    h === '169.254.169.254' ||
+    h === 'metadata.google.internal' ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function downloadRemoteVideoClip(params: {
+  videoUrl: string;
+  uploadDir: string;
+  maxBytes?: number;
+}): Promise<{
+  savedFileName: string;
+  filePath: string;
+  originalFileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+}> {
+  const cleanUrl = params.videoUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(
+      /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`
+    );
+  } catch {
+    throw new Error('Provide a valid http:// or https:// video clip URL.');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only HTTP/HTTPS video URLs are supported.');
+  }
+  if (isBlockedVideoHost(parsed.hostname)) {
+    throw new Error('That video host is not permitted.');
+  }
+
+  const maxBytes = params.maxBytes ?? 250 * 1024 * 1024; // 250 MB remote clip cap
+  const res = await fetch(parsed.toString(), {
+    headers: {
+      'User-Agent': 'OmniPostClipImporter/1.0 (+https://omnipoststudio.com)',
+      Accept: 'video/*,application/octet-stream,*/*',
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(45_000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Remote video URL returned HTTP ${res.status}.`);
+  }
+
+  const contentType = String(res.headers.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+
+  if (contentType.startsWith('text/html')) {
+    throw new Error(
+      'That URL points to an HTML webpage rather than a direct .mp4 / .mov / .webm video stream.'
+    );
+  }
+
+  const contentLength = Number(res.headers.get('content-length') || 0);
+  if (contentLength > maxBytes) {
+    throw new Error('Remote video clip exceeds the 250 MB import limit.');
+  }
+
+  const arrayBuf = await res.arrayBuffer();
+  const buf = Buffer.from(arrayBuf);
+  if (buf.byteLength === 0) {
+    throw new Error('Remote video file was empty (0 bytes).');
+  }
+  if (buf.byteLength > maxBytes) {
+    throw new Error('Remote video clip exceeds the 250 MB import limit.');
+  }
+
+  const rawBase = path.basename(parsed.pathname || 'clip.mp4');
+  const urlExt = path.extname(rawBase).toLowerCase();
+  const ext =
+    urlExt === '.mp4' || urlExt === '.mov' || urlExt === '.webm' || urlExt === '.m4v'
+      ? urlExt
+      : contentType.includes('quicktime')
+      ? '.mov'
+      : contentType.includes('webm')
+      ? '.webm'
+      : '.mp4';
+
+  const mimeType =
+    ext === '.mov'
+      ? 'video/quicktime'
+      : ext === '.webm'
+      ? 'video/webm'
+      : 'video/mp4';
+
+  const originalFileName =
+    rawBase && rawBase !== '/'
+      ? rawBase.endsWith(ext)
+        ? rawBase
+        : `${rawBase.replace(/\.[^.]+$/, '') || 'imported_clip'}${ext}`
+      : `imported_clip${ext}`;
+
+  const savedFileName = `clip_${Date.now()}_${crypto
+    .randomBytes(4)
+    .toString('hex')}${ext}`;
+
+  if (!fs.existsSync(params.uploadDir)) {
+    fs.mkdirSync(params.uploadDir, { recursive: true });
+  }
+  const filePath = path.join(params.uploadDir, savedFileName);
+  fs.writeFileSync(filePath, buf);
+
+  return {
+    savedFileName,
+    filePath,
+    originalFileName,
+    mimeType,
+    fileSizeBytes: buf.byteLength,
+  };
 }
