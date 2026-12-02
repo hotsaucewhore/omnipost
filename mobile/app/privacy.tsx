@@ -295,6 +295,21 @@ export default function PrivacyPolicyScreen() {
               mikey@omnipoststudio.com.
             </Text>
           </View>
+
+          <View style={[styles.section, { borderTopColor: palette.border }]}>
+            <Text style={[styles.h2, { color: palette.text }]}>
+              7. Public Authority & Law Enforcement Requests
+            </Text>
+            <Text style={[styles.p, { color: palette.textSecondary }]}>
+              For any request from a public authority regarding user personal
+              data, OmniPost Studio enforces: (1) required review of the
+              legality and jurisdiction of each request, (2) provisions for
+              challenging unlawful or overbroad requests, (3) strict data
+              minimization disclosing only the minimum information legally
+              necessary, and (4) complete documentation of requests, responses,
+              legal reasoning, and actors involved.
+            </Text>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>

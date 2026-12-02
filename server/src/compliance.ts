@@ -66,6 +66,15 @@ export function renderPrivacyHtml(): string {
 
     <h2>4. Data Retention, Revocation &amp; Deletion Instructions</h2>
     <p>Users can disconnect any social account in one click inside <strong>Accounts → Disconnect</strong> (immediately and permanently erasing stored OAuth access and refresh tokens), revoke Google access directly at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, or delete their entire OmniPost Studio account and workspaces. Meta automated data deletion requests are handled at <code>POST /api/compliance/meta-data-deletion</code>. For privacy inquiries, contact <a href="mailto:mikey@omnipoststudio.com">mikey@omnipoststudio.com</a>.</p>
+
+    <h2>5. Public Authority &amp; Law Enforcement Requests Policy</h2>
+    <p>In the event OmniPost Studio receives a request from a public authority or law enforcement agency for personal data or platform user information, we enforce the following strict safeguards:</p>
+    <ul>
+      <li><strong>Legality Review:</strong> Mandatory review of the formal validity, jurisdiction, and legality of every public authority request prior to any disclosure.</li>
+      <li><strong>Challenging Unlawful Requests:</strong> Formal provisions to contest, narrow, or challenge any request that appears overbroad, defective, or unlawful under applicable law.</li>
+      <li><strong>Data Minimization:</strong> Strict adherence to data minimization — disclosing only the narrowest minimum information legally compelled.</li>
+      <li><strong>Audit Documentation:</strong> Complete written documentation of all public authority requests, our responses, the legal reasoning applied, and the actors involved.</li>
+    </ul>
   </main>
 </body>
 </html>`;
