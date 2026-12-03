@@ -24,6 +24,7 @@ function resolveStripePriceId(
 export async function createStripeCheckoutSession(params: {
   userId: string;
   userEmail: string;
+  stripeCustomerId?: string;
   planTier: Exclude<PlanTierId, 'free'>;
   billingInterval: BillingInterval;
   returnServerBaseUrl: string;
@@ -55,9 +56,19 @@ export async function createStripeCheckoutSession(params: {
 
   const form = new URLSearchParams();
   form.set('mode', 'subscription');
-  form.set('customer_email', params.userEmail);
+  if (params.stripeCustomerId?.trim()) {
+    form.set('customer', params.stripeCustomerId.trim());
+  } else {
+    form.set('customer_email', params.userEmail);
+  }
+  form.set('allow_promotion_codes', 'true');
   form.set('success_url', successUrl);
   form.set('cancel_url', cancelUrl);
+  form.set('branding_settings[background_color]', '#F5F4F0');
+  form.set('branding_settings[button_color]', '#181816');
+  form.set('branding_settings[border_style]', 'rounded');
+  form.set('branding_settings[font_family]', 'inter');
+  form.set('branding_settings[display_name]', 'OmniPost Studio');
   form.set('metadata[userId]', params.userId);
   form.set('metadata[planTier]', params.planTier);
   form.set('metadata[billingInterval]', params.billingInterval);

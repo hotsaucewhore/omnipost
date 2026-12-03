@@ -628,6 +628,7 @@ export function createApp() {
         const session = await createStripeCheckoutSession({
           userId: user.id,
           userEmail: user.email,
+          stripeCustomerId: user.stripeCustomerId,
           planTier,
           billingInterval,
           returnServerBaseUrl,
