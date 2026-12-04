@@ -66,8 +66,16 @@ export default function FounderAdminScreen() {
   };
 
   useEffect(() => {
+    if (!user.isFounderAdmin) {
+      router.replace('/');
+      return;
+    }
     void loadOverview();
-  }, []);
+  }, [user.isFounderAdmin]);
+
+  if (!user.isFounderAdmin) {
+    return null;
+  }
 
   const copyText = async (id: string, text: string) => {
     if (

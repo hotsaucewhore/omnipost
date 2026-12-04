@@ -92,11 +92,17 @@ function slugifyWorkspace(name: string): string {
 function toPublicUser(row: any): AuthUser {
   const id = String(row.id);
   const email = String(row.email);
-  const configuredAdmin = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const isFounderAdmin =
-    id === DEFAULT_USER_ID ||
-    email === 'founder@omnipost.app' ||
-    (Boolean(configuredAdmin) && email === configuredAdmin);
+  const emailLower = email.toLowerCase();
+  const configuredAdmins = (process.env.ADMIN_EMAIL || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const isProduction = process.env.NODE_ENV === 'production';
+  const isFounderAdmin = isProduction
+    ? configuredAdmins.includes(emailLower)
+    : id === DEFAULT_USER_ID ||
+      emailLower === 'founder@omnipost.app' ||
+      configuredAdmins.includes(emailLower);
   return {
     id,
     email,
@@ -1261,6 +1267,66 @@ class SqliteStore {
         .get(DEFAULT_USER_ID) ??
       this.db.prepare('SELECT * FROM users ORDER BY created_at ASC LIMIT 1').get();
     return toPublicUser(row);
+  }
+
+  getOrCreatePublicDemoUser(): AuthUser {
+    const demoId = 'usr_public_demo';
+    const existing = this.db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(demoId);
+    if (existing) {
+      return toPublicUser(existing);
+    }
+
+    const now = new Date().toISOString();
+    const demoUser: StoredUserRecord = {
+      id: demoId,
+      email: 'demo@omnipoststudio.com',
+      name: 'Sandbox Demo',
+      planTier: 'creator',
+      billingInterval: 'monthly',
+      passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      createdAt: now,
+    };
+    const demoWs: BrandWorkspace = {
+      id: 'ws_public_demo',
+      ownerUserId: demoId,
+      name: 'Demo Studio',
+      accentColor: WORKSPACE_COLORS[0],
+      createdAt: now,
+    };
+
+    this.runInTransaction(() => {
+      this.insertUserRaw(demoUser);
+      this.insertWorkspaceRaw(demoWs);
+      for (const acc of buildDemoAccountsForWorkspace(
+        demoWs.id,
+        demoWs.name,
+        now,
+        'all'
+      )) {
+        this.upsertAccountRaw(acc);
+      }
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO workspace_members
+            (id, workspace_id, user_id, email, name, role, status, created_at)
+           VALUES (?, ?, ?, ?, ?, 'owner', 'active', ?)`
+        )
+        .run(
+          `mem_owner_${demoWs.id}`,
+          demoWs.id,
+          demoId,
+          demoUser.email,
+          demoUser.name,
+          now
+        );
+    });
+
+    const created = this.db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(demoId);
+    return toPublicUser(created);
   }
 
   getUserById(userId: string): AuthUser | null {

@@ -527,7 +527,7 @@ export function createApp() {
   });
 
   app.post('/api/auth/demo', (_req, res) => {
-    const user = store.getDefaultUser();
+    const user = store.getOrCreatePublicDemoUser();
     const token = store.createSessionForUser(user.id);
     const workspaces = store.getWorkspaces(user.id);
     const usage = store.getPlanUsage(user.id, workspaces[0]?.id);
@@ -2559,6 +2559,15 @@ export function createApp() {
     req: express.Request,
     res: express.Response
   ): AuthUser | null => {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !req.headers.authorization?.startsWith('Bearer ')
+    ) {
+      res
+        .status(401)
+        .json({ error: 'Authentication required for Founder Admin Console.' });
+      return null;
+    }
     const user = resolveRequestUser(req, res);
     if (!user) return null;
     if (!user.isFounderAdmin) {

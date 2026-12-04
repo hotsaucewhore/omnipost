@@ -1367,6 +1367,18 @@ async function runTests() {
     });
     assert.strictEqual(blockedAdminRes.status, 403);
 
+    // Public interactive demo session must NEVER grant Founder Admin access
+    const demoSessionRes = await fetch(`${baseUrl}/api/auth/demo`, {
+      method: 'POST',
+    });
+    assert.strictEqual(demoSessionRes.status, 200);
+    const demoSessionJson: any = await demoSessionRes.json();
+    assert.strictEqual(demoSessionJson.user.isFounderAdmin, false);
+    const blockedDemoAdminRes = await fetch(`${baseUrl}/api/admin/overview`, {
+      headers: { Authorization: `Bearer ${demoSessionJson.token}` },
+    });
+    assert.strictEqual(blockedDemoAdminRes.status, 403);
+
     // Founder Admin views overview & creates a custom promo code
     const adminOverviewRes = await fetch(`${baseUrl}/api/admin/overview`);
     assert.strictEqual(adminOverviewRes.status, 200);
