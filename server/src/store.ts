@@ -89,25 +89,34 @@ function slugifyWorkspace(name: string): string {
   );
 }
 
-function toPublicUser(row: any): AuthUser {
-  const id = String(row.id);
-  const email = String(row.email);
-  const emailLower = email.toLowerCase();
+function isConfiguredAdminEmail(email: string): boolean {
+  const emailLower = String(email || '').trim().toLowerCase();
+  if (!emailLower) return false;
   const configuredAdmins = (process.env.ADMIN_EMAIL || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+  return configuredAdmins.includes(emailLower);
+}
+
+function toPublicUser(row: any): AuthUser {
+  const id = String(row.id);
+  const email = String(row.email);
+  const emailLower = email.toLowerCase();
+  const inAdminAllowlist = isConfiguredAdminEmail(emailLower);
   const isProduction = process.env.NODE_ENV === 'production';
   const isFounderAdmin = isProduction
-    ? configuredAdmins.includes(emailLower)
+    ? inAdminAllowlist
     : id === DEFAULT_USER_ID ||
       emailLower === 'founder@omnipost.app' ||
-      configuredAdmins.includes(emailLower);
+      inAdminAllowlist;
   return {
     id,
     email,
     name: String(row.name),
-    planTier: (row.plan_tier as PlanTierId) || 'free',
+    planTier: inAdminAllowlist
+      ? 'studio'
+      : (row.plan_tier as PlanTierId) || 'free',
     billingInterval: (row.billing_interval as BillingInterval) || 'monthly',
     stripeCustomerId: row.stripe_customer_id
       ? String(row.stripe_customer_id)
@@ -1396,7 +1405,7 @@ class SqliteStore {
       id: `usr_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
       email: cleanEmail,
       name: cleanName,
-      planTier: 'free',
+      planTier: isConfiguredAdminEmail(cleanEmail) ? 'studio' : 'free',
       billingInterval: 'monthly',
       passwordHash: hashPassword(params.password),
       createdAt: now,
