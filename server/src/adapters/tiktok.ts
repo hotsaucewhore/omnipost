@@ -22,6 +22,7 @@ export const tiktokAdapter: PlatformAdapter = {
       response_type: 'code',
       redirect_uri: redirectUri,
       state,
+      disable_auto_auth: '1',
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
     });

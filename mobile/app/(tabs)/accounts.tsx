@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,7 +20,7 @@ import {
 import { AppHeader } from '../../components/AppHeader';
 import { ACCOUNT_GROUP_ICONS } from '../../constants/theme';
 import { useOmniPost } from '../../context/OmniPostContext';
-import { SERVER_BASE_URL } from '../../lib/api';
+import { SERVER_BASE_URL, setStoredActiveWorkspaceId } from '../../lib/api';
 
 export default function AccountsManagerScreen() {
   const {
@@ -29,6 +30,7 @@ export default function AccountsManagerScreen() {
     openBioModal,
     openLaunchModal,
     bioConfig,
+    workspaces,
     activeWorkspace,
     accounts,
     liveConfigured,
@@ -36,7 +38,24 @@ export default function AccountsManagerScreen() {
     connectLiveBluesky,
     toggleSimulateFailure,
     removeAccount,
+    moveAccountToWorkspace,
   } = useOmniPost();
+
+  const otherWorkspaces = workspaces.filter((w) => w.id !== activeWorkspace.id);
+  const [movingAccountId, setMovingAccountId] = useState<string | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+
+  const startLiveOAuth = (groupId: AccountGroupId) => {
+    setStoredActiveWorkspaceId(activeWorkspace.id);
+    const oauthUrl = `${SERVER_BASE_URL}/api/oauth/${groupId}/start?workspaceId=${encodeURIComponent(
+      activeWorkspace.id
+    )}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.location.href = oauthUrl;
+      return;
+    }
+    void Linking.openURL(oauthUrl);
+  };
 
   const [customHandles, setCustomHandles] = useState<
     Partial<Record<AccountGroupId, string>>
@@ -131,9 +150,43 @@ export default function AccountsManagerScreen() {
             </View>
           </View>
           <Text style={[styles.pageSub, { color: palette.textSecondary }]}>
-            Channels linked to {activeWorkspace.name}. Switch workspaces in the
-            top-left header to manage another brand or client.
+            Channels linked exclusively to{' '}
+            <Text style={{ fontWeight: '600', color: palette.text }}>
+              {activeWorkspace.name}
+            </Text>
+            . Switch workspaces in the top-left header to manage another brand or
+            client.
           </Text>
+          {workspaces.length > 1 && (
+            <View
+              style={{
+                marginTop: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: palette.border,
+                backgroundColor: palette.surfaceSubtle,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  lineHeight: 18,
+                  color: palette.textSecondary,
+                }}
+              >
+                <Text style={{ fontWeight: '600', color: palette.text }}>
+                  Multi-brand tip:{' '}
+                </Text>
+                YouTube & Meta (Facebook/Instagram) let you choose which brand
+                channel or Page to attach during sign-in. For TikTok, X, or
+                Threads, switch to this brand’s login in your browser (or use
+                “Switch account” on the authorization screen) so it connects the
+                new handle instead of an older workspace’s session.
+              </Text>
+            </View>
+          )}
         </View>
 
         {usage.maxAccountsPerWorkspace !== null && (
@@ -298,15 +351,7 @@ export default function AccountsManagerScreen() {
 
                       {!isBluesky && hasLiveKeys && connected.mode !== 'live' && (
                         <Pressable
-                          onPress={() =>
-                            void Linking.openURL(
-                              `${SERVER_BASE_URL}/api/oauth/${
-                                group.id
-                              }/start?workspaceId=${encodeURIComponent(
-                                activeWorkspace.id
-                              )}`
-                            )
-                          }
+                          onPress={() => startLiveOAuth(group.id)}
                           style={[
                             styles.solidSmallBtn,
                             { backgroundColor: palette.ctaBg },
@@ -319,6 +364,29 @@ export default function AccountsManagerScreen() {
                             ]}
                           >
                             Sign in live
+                          </Text>
+                        </Pressable>
+                      )}
+
+                      {otherWorkspaces.length > 0 && (
+                        <Pressable
+                          onPress={() =>
+                            setMovingAccountId((cur) =>
+                              cur === connected.id ? null : connected.id
+                            )
+                          }
+                          style={[
+                            styles.outlineSmallBtn,
+                            { borderColor: palette.borderStrong },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.outlineSmallBtnText,
+                              { color: palette.text },
+                            ]}
+                          >
+                            Move...
                           </Text>
                         </Pressable>
                       )}
@@ -384,13 +452,7 @@ export default function AccountsManagerScreen() {
                       <Pressable
                         onPress={() =>
                           !isBluesky && hasLiveKeys
-                            ? void Linking.openURL(
-                                `${SERVER_BASE_URL}/api/oauth/${
-                                  group.id
-                                }/start?workspaceId=${encodeURIComponent(
-                                  activeWorkspace.id
-                                )}`
-                              )
+                            ? startLiveOAuth(group.id)
                             : void connectSandbox(
                                 group.id,
                                 customHandles[group.id]
@@ -413,6 +475,84 @@ export default function AccountsManagerScreen() {
                     </View>
                   )}
                 </View>
+
+                {connected &&
+                  movingAccountId === connected.id &&
+                  otherWorkspaces.length > 0 && (
+                    <View
+                      style={[
+                        styles.liveDrawer,
+                        {
+                          backgroundColor: palette.surfaceSubtle,
+                          borderColor: palette.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '600',
+                          color: palette.text,
+                        }}
+                      >
+                        Move {connected.handle} to another workspace:
+                      </Text>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          marginTop: 6,
+                        }}
+                      >
+                        {otherWorkspaces.map((ws) => (
+                          <Pressable
+                            key={ws.id}
+                            disabled={moveBusy}
+                            onPress={async () => {
+                              setMoveBusy(true);
+                              try {
+                                await moveAccountToWorkspace(
+                                  connected.id,
+                                  ws.id
+                                );
+                                setMovingAccountId(null);
+                              } finally {
+                                setMoveBusy(false);
+                              }
+                            }}
+                            style={[
+                              styles.outlineSmallBtn,
+                              {
+                                borderColor: palette.borderStrong,
+                                backgroundColor: palette.surface,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 6,
+                              },
+                            ]}
+                          >
+                            <View
+                              style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: 4,
+                                backgroundColor: ws.accentColor,
+                              }}
+                            />
+                            <Text
+                              style={[
+                                styles.outlineSmallBtnText,
+                                { color: palette.text },
+                              ]}
+                            >
+                              {ws.name}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  )}
 
                 {/* Instant Zero-Review Live Bluesky Connection Drawer */}
                 {isBluesky && bskyDrawerOpen && (

@@ -2060,6 +2060,31 @@ class SqliteStore {
     return Number(res.changes || 0) > 0;
   }
 
+  moveAccountToWorkspace(
+    id: string,
+    targetWorkspaceId: string
+  ): ConnectedAccount | null {
+    const existing = this.getAccountById(id);
+    if (!existing) return null;
+    const targetWs = this.getWorkspaceById(targetWorkspaceId);
+    if (!targetWs) return null;
+
+    const moved: StoredAccountRecord = {
+      ...existing,
+      id: `acc_${existing.mode}_${targetWorkspaceId}_${existing.platformGroup}`,
+      workspaceId: targetWorkspaceId,
+    };
+
+    this.runInTransaction(() => {
+      if (existing.workspaceId !== targetWorkspaceId) {
+        this.db.prepare('DELETE FROM accounts WHERE id = ?').run(existing.id);
+      }
+      this.upsertAccountRaw(moved);
+    });
+
+    return toPublicAccount(moved);
+  }
+
   // --- JOBS & CLIENT APPROVAL LINKS ---
   getJobs(workspaceId?: string): PublishJob[] {
     const rows = workspaceId

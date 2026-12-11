@@ -36,6 +36,7 @@ import {
 import { validateAllPlatforms } from '../../shared/validator';
 import { ADAPTER_REGISTRY } from './adapters';
 import { runSandboxPublish } from './adapters/sandbox';
+import { OAuthTokenBundle } from './adapters/types';
 import { generateInitialPostMetrics } from './analytics';
 import {
   createStripeBillingPortalSession,
@@ -101,6 +102,46 @@ const pendingOAuthStates = new Map<
     redirectUri: string;
   }
 >();
+
+const pendingOAuthCandidatePicks = new Map<
+  string,
+  {
+    group: AccountGroupId;
+    workspaceId: string;
+    candidates: OAuthTokenBundle[];
+    expiresAtMs: number;
+  }
+>();
+
+const pendingOAuthWorkspaceMoves = new Map<
+  string,
+  {
+    group: AccountGroupId;
+    fromWorkspaceId: string;
+    ownerUserId?: string;
+    bundle: OAuthTokenBundle;
+    expiresAtMs: number;
+  }
+>();
+
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function pruneExpiredOAuthMaps(): void {
+  const now = Date.now();
+  for (const [k, v] of pendingOAuthCandidatePicks.entries()) {
+    if (v.expiresAtMs <= now) pendingOAuthCandidatePicks.delete(k);
+  }
+  for (const [k, v] of pendingOAuthWorkspaceMoves.entries()) {
+    if (v.expiresAtMs <= now) pendingOAuthWorkspaceMoves.delete(k);
+  }
+}
 
 async function executePlatformPublish(jobId: string, platformId: PlatformId) {
   const job = store.getJob(jobId);
@@ -345,6 +386,7 @@ export function createApp() {
   );
 
   app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: false }));
   app.use('/uploads', express.static(UPLOAD_DIR));
 
   const getLiveConfigMap = (): Record<AccountGroupId, boolean> => ({
@@ -1194,6 +1236,119 @@ export function createApp() {
     res.json({ ok: true });
   });
 
+  app.post('/api/accounts/:id/move-workspace', (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+
+    const existing = store.getAccountById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const targetWorkspaceId = String(req.body?.targetWorkspaceId || '').trim();
+    if (!targetWorkspaceId) {
+      res.status(400).json({ error: 'Target workspaceId is required.' });
+      return;
+    }
+    if (
+      !store.userCanAccessWorkspace(
+        user.id,
+        existing.workspaceId || DEFAULT_WORKSPACE_ID
+      ) ||
+      !store.userCanAccessWorkspace(user.id, targetWorkspaceId)
+    ) {
+      res.status(403).json({ error: 'Workspace access denied.' });
+      return;
+    }
+
+    const moved = store.moveAccountToWorkspace(existing.id, targetWorkspaceId);
+    if (!moved) {
+      res.status(400).json({ error: 'Could not move account to workspace.' });
+      return;
+    }
+    res.json({ ok: true, account: moved });
+  });
+
+  const saveLiveOAuthBundleAndRenderHtml = (params: {
+    req: express.Request;
+    workspaceId: string;
+    group: AccountGroupId;
+    bundle: OAuthTokenBundle;
+  }): string => {
+    const { req, workspaceId, group, bundle } = params;
+    store.upsertAccount({
+      id: `acc_live_${workspaceId}_${group}`,
+      workspaceId,
+      platformGroup: group,
+      mode: 'live',
+      handle: bundle.handle,
+      displayName: bundle.displayName,
+      accessToken: bundle.accessToken,
+      refreshToken: bundle.refreshToken,
+      expiresAt: bundle.expiresInSec
+        ? new Date(Date.now() + bundle.expiresInSec * 1000).toISOString()
+        : undefined,
+      externalAccountId: bundle.externalAccountId,
+      connectedAt: new Date().toISOString(),
+    });
+
+    const ws = store.getWorkspaceById(workspaceId);
+    const wsName = ws?.name || 'Active Workspace';
+    const wsColor = ws?.accentColor || '#D95D39';
+    const siblingWorkspaces = ws?.ownerUserId
+      ? store
+          .getWorkspaces(ws.ownerUserId)
+          .filter((w) => w.id !== workspaceId)
+      : [];
+
+    pruneExpiredOAuthMaps();
+    let moveFormHtml = '';
+    if (siblingWorkspaces.length > 0) {
+      const moveToken = crypto.randomBytes(16).toString('hex');
+      pendingOAuthWorkspaceMoves.set(moveToken, {
+        group,
+        fromWorkspaceId: workspaceId,
+        ownerUserId: ws?.ownerUserId,
+        bundle,
+        expiresAtMs: Date.now() + 10 * 60 * 1000,
+      });
+      const optionsHtml = siblingWorkspaces
+        .map(
+          (w) =>
+            `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`
+        )
+        .join('');
+      moveFormHtml = `<form method="POST" action="/api/oauth/reassign-workspace" style="margin-top:20px;padding-top:16px;border-top:1px solid #E5E3DC;text-align:left;"><input type="hidden" name="moveToken" value="${escapeHtml(
+        moveToken
+      )}"/><div style="font-size:12px;color:#6E6D68;margin-bottom:8px;">Meant to link this channel to a different workspace?</div><div style="display:flex;gap:8px;"><select name="targetWorkspaceId" style="flex:1;padding:8px 10px;border:1px solid #D8D5CD;border-radius:7px;background:#F5F4F0;color:#181816;font-size:13px;">${optionsHtml}</select><button type="submit" style="padding:8px 13px;border:1px solid #D8D5CD;border-radius:7px;background:#FFFFFF;color:#181816;font-size:12.5px;font-weight:600;cursor:pointer;">Move</button></div></form>`;
+    }
+
+    const webReturnUrl = (
+      process.env.PUBLIC_WEB_URL || resolvePublicServerOrigin(req)
+    ).replace(/\/+$/, '');
+    const returnHref = `${webReturnUrl}/accounts?workspaceId=${encodeURIComponent(
+      workspaceId
+    )}`;
+
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connected · OmniPost</title><script>try{window.localStorage.setItem('omnipost_active_workspace_v1',${JSON.stringify(
+      workspaceId
+    )});}catch(e){}</script></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:32px;max-width:440px;width:100%;text-align:center;"><div style="width:10px;height:10px;border-radius:5px;background:#1E7A46;margin:0 auto 14px;"></div><div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#F5F4F0;border:1px solid #E5E3DC;font-size:12px;font-weight:600;color:#181816;margin-bottom:12px;"><span style="width:8px;height:8px;border-radius:4px;background:${escapeHtml(
+      wsColor
+    )};display:inline-block;"></span>Workspace: ${escapeHtml(
+      wsName
+    )}</div><h2 style="margin:0 0 8px;font-size:20px;letter-spacing:-0.3px;">Connected ${escapeHtml(
+      bundle.displayName
+    )} (${escapeHtml(
+      bundle.handle
+    )})</h2><p style="margin:0 0 22px;font-size:14px;color:#6E6D68;line-height:1.5;">Your live channel token is saved and encrypted exclusively inside <strong>${escapeHtml(
+      wsName
+    )}</strong>.</p><a href="${escapeHtml(
+      returnHref
+    )}" style="display:inline-block;background:#181816;color:#FFFFFF;text-decoration:none;padding:11px 20px;border-radius:8px;font-size:14px;font-weight:600;">Return to ${escapeHtml(
+      wsName
+    )} Accounts</a>${moveFormHtml}</div></body></html>`;
+  };
+
   // Live Direct OAuth 2.0 Initiation & Callback
   app.get('/api/oauth/:group/start', (req, res) => {
     const group = req.params.group as AccountGroupId;
@@ -1209,10 +1364,11 @@ export function createApp() {
       return;
     }
 
-    const wsId =
-      typeof req.query.workspaceId === 'string' && req.query.workspaceId
-        ? req.query.workspaceId
-        : DEFAULT_WORKSPACE_ID;
+    const rawWsId =
+      typeof req.query.workspaceId === 'string'
+        ? req.query.workspaceId.trim()
+        : '';
+    const wsId = rawWsId || DEFAULT_WORKSPACE_ID;
     const baseUrl = resolvePublicServerOrigin(req);
     const redirectUri = `${baseUrl}/api/oauth/${group}/callback`;
     const state = crypto.randomBytes(16).toString('hex');
@@ -1246,39 +1402,161 @@ export function createApp() {
       pendingOAuthStates.delete(state);
 
       const adapter = ADAPTER_REGISTRY[saved.group];
-      const bundle = await adapter.exchangeCodeForToken(
-        code,
-        saved.redirectUri,
-        saved.codeVerifier
-      );
+      const candidates = adapter.listCandidateAccounts
+        ? await adapter.listCandidateAccounts(
+            code,
+            saved.redirectUri,
+            saved.codeVerifier
+          )
+        : [
+            await adapter.exchangeCodeForToken(
+              code,
+              saved.redirectUri,
+              saved.codeVerifier
+            ),
+          ];
 
-      store.upsertAccount({
-        id: `acc_live_${saved.workspaceId}_${saved.group}`,
+      if (candidates.length > 1) {
+        pruneExpiredOAuthMaps();
+        const pickToken = crypto.randomBytes(16).toString('hex');
+        pendingOAuthCandidatePicks.set(pickToken, {
+          group: saved.group,
+          workspaceId: saved.workspaceId,
+          candidates,
+          expiresAtMs: Date.now() + 10 * 60 * 1000,
+        });
+
+        const ws = store.getWorkspaceById(saved.workspaceId);
+        const wsName = ws?.name || 'Active Workspace';
+        const ownerWorkspaces = ws?.ownerUserId
+          ? store.getWorkspaces(ws.ownerUserId)
+          : [];
+        const usedMap = new Map<string, string>();
+        for (const ow of ownerWorkspaces) {
+          if (ow.id === saved.workspaceId) continue;
+          const acc = store.getAccountByGroup(saved.group, ow.id);
+          if (acc && acc.mode === 'live') {
+            if (acc.externalAccountId) {
+              usedMap.set(`id:${acc.externalAccountId}`, ow.name);
+            }
+            usedMap.set(`handle:${acc.handle.toLowerCase()}`, ow.name);
+          }
+        }
+
+        const itemsHtml = candidates
+          .map((c, idx) => {
+            const otherWsName =
+              usedMap.get(`id:${c.externalAccountId}`) ||
+              usedMap.get(`handle:${c.handle.toLowerCase()}`);
+            const badgeHtml = otherWsName
+              ? `<span style="font-size:11px;padding:2px 7px;border-radius:999px;background:#F5F4F0;border:1px solid #E5E3DC;color:#6E6D68;">Used in ${escapeHtml(
+                  otherWsName
+                )}</span>`
+              : `<span style="font-size:11px;padding:2px 7px;border-radius:999px;background:#EAF5EE;color:#1E7A46;font-weight:600;">Available</span>`;
+
+            return `<form method="POST" action="/api/oauth/select-candidate" style="margin:0;"><input type="hidden" name="pickToken" value="${escapeHtml(
+              pickToken
+            )}"/><input type="hidden" name="candidateIndex" value="${idx}"/><button type="submit" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border:1px solid #E5E3DC;border-radius:10px;background:#FFFFFF;color:#181816;cursor:pointer;text-align:left;"><div><div style="font-size:14px;font-weight:600;color:#181816;">${escapeHtml(
+              c.displayName
+            )}</div><div style="font-size:12.5px;color:#6E6D68;margin-top:2px;">${escapeHtml(
+              c.handle
+            )}</div></div>${badgeHtml}</button></form>`;
+          })
+          .join('');
+
+        res
+          .status(200)
+          .send(
+            `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose Account · OmniPost</title><script>try{window.localStorage.setItem('omnipost_active_workspace_v1',${JSON.stringify(
+              saved.workspaceId
+            )});}catch(e){}</script></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:30px;max-width:460px;width:100%;"><h2 style="margin:0 0 6px;font-size:19px;letter-spacing:-0.3px;">Choose account for “${escapeHtml(
+              wsName
+            )}”</h2><p style="margin:0 0 18px;font-size:13.5px;color:#6E6D68;line-height:1.5;">Your login manages multiple channels. Select which one to link to <strong>${escapeHtml(
+              wsName
+            )}</strong>:</p><div style="display:flex;flex-direction:column;gap:10px;">${itemsHtml}</div></div></body></html>`
+          );
+        return;
+      }
+
+      const html = saveLiveOAuthBundleAndRenderHtml({
+        req,
         workspaceId: saved.workspaceId,
-        platformGroup: saved.group,
-        mode: 'live',
-        handle: bundle.handle,
-        displayName: bundle.displayName,
-        accessToken: bundle.accessToken,
-        refreshToken: bundle.refreshToken,
-        expiresAt: bundle.expiresInSec
-          ? new Date(Date.now() + bundle.expiresInSec * 1000).toISOString()
-          : undefined,
-        externalAccountId: bundle.externalAccountId,
-        connectedAt: new Date().toISOString(),
+        group: saved.group,
+        bundle: candidates[0],
       });
-
-      const webReturnUrl = (
-        process.env.PUBLIC_WEB_URL || resolvePublicServerOrigin(req)
-      ).replace(/\/+$/, '');
-      res
-        .status(200)
-        .send(
-          `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connected · OmniPost</title></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:32px;max-width:420px;width:100%;text-align:center;"><div style="width:10px;height:10px;border-radius:5px;background:#1E7A46;margin:0 auto 14px;"></div><h2 style="margin:0 0 8px;font-size:20px;letter-spacing:-0.3px;">Connected ${bundle.displayName} (${bundle.handle})</h2><p style="margin:0 0 22px;font-size:14px;color:#6E6D68;line-height:1.5;">Your live channel token is saved and encrypted in your OmniPost workspace.</p><a href="${webReturnUrl}/accounts" style="display:inline-block;background:#181816;color:#FFFFFF;text-decoration:none;padding:11px 20px;border-radius:8px;font-size:14px;font-weight:600;">Return to Accounts</a></div></body></html>`
-        );
+      res.status(200).send(html);
     } catch (err: any) {
       res.status(500).send(`OAuth Error: ${err?.message || 'Unknown error'}`);
     }
+  });
+
+  app.post('/api/oauth/select-candidate', (req, res) => {
+    pruneExpiredOAuthMaps();
+    const pickToken = String(req.body?.pickToken || '');
+    const idx = Number(req.body?.candidateIndex);
+    const pending = pendingOAuthCandidatePicks.get(pickToken);
+    if (
+      !pending ||
+      !Number.isInteger(idx) ||
+      idx < 0 ||
+      idx >= pending.candidates.length
+    ) {
+      res
+        .status(400)
+        .send('This OAuth selection link expired. Please click Connect again.');
+      return;
+    }
+    pendingOAuthCandidatePicks.delete(pickToken);
+    const chosen = pending.candidates[idx];
+    const html = saveLiveOAuthBundleAndRenderHtml({
+      req,
+      workspaceId: pending.workspaceId,
+      group: pending.group,
+      bundle: chosen,
+    });
+    res.status(200).send(html);
+  });
+
+  app.post('/api/oauth/reassign-workspace', (req, res) => {
+    pruneExpiredOAuthMaps();
+    const moveToken = String(req.body?.moveToken || '');
+    const targetWorkspaceId = String(req.body?.targetWorkspaceId || '').trim();
+    const pending = pendingOAuthWorkspaceMoves.get(moveToken);
+    if (!pending || !targetWorkspaceId) {
+      res
+        .status(400)
+        .send('This workspace move link expired. Return to Accounts to manage channels.');
+      return;
+    }
+    const targetWs = store.getWorkspaceById(targetWorkspaceId);
+    if (
+      !targetWs ||
+      (pending.ownerUserId && targetWs.ownerUserId !== pending.ownerUserId)
+    ) {
+      res.status(403).send('Target workspace is not accessible.');
+      return;
+    }
+    pendingOAuthWorkspaceMoves.delete(moveToken);
+
+    // Remove the just-linked channel from the previous workspace if its externalAccountId matches
+    const prevAcc = store.getAccountByGroup(
+      pending.group,
+      pending.fromWorkspaceId
+    );
+    if (
+      prevAcc &&
+      prevAcc.externalAccountId === pending.bundle.externalAccountId
+    ) {
+      store.removeAccount(prevAcc.id);
+    }
+
+    const html = saveLiveOAuthBundleAndRenderHtml({
+      req,
+      workspaceId: targetWorkspaceId,
+      group: pending.group,
+      bundle: pending.bundle,
+    });
+    res.status(200).send(html);
   });
 
   // Single-Upload Multi-Platform Fan-Out Endpoint

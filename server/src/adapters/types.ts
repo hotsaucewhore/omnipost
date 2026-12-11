@@ -50,6 +50,11 @@ export interface PlatformAdapter {
     redirectUri: string,
     codeVerifier?: string
   ): Promise<OAuthTokenBundle>;
+  listCandidateAccounts?(
+    code: string,
+    redirectUri: string,
+    codeVerifier?: string
+  ): Promise<OAuthTokenBundle[]>;
   publishVideo(
     ctx: PublishAdapterContext
   ): Promise<{

@@ -71,10 +71,58 @@ export const SERVER_BASE_URL = resolveDefaultServerUrl();
 
 const TOKEN_STORAGE_KEY = 'omnipost_auth_token_v1';
 const SIGNED_OUT_STORAGE_KEY = 'omnipost_signed_out_v1';
+const ACTIVE_WORKSPACE_STORAGE_KEY = 'omnipost_active_workspace_v1';
 
 let memoryAuthToken: string | null = null;
 let memorySignedOut = false;
+let memoryActiveWorkspaceId: string | null = null;
 let activeRolePreviewHeader: WorkspaceRole | null = null;
+
+export function getStoredActiveWorkspaceId(): string | null {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      const fromUrl = (params.get('workspaceId') || '').trim();
+      if (fromUrl) {
+        memoryActiveWorkspaceId = fromUrl;
+        window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, fromUrl);
+        params.delete('workspaceId');
+        const nextQuery = params.toString();
+        const cleanUrl = `${window.location.pathname}${
+          nextQuery ? `?${nextQuery}` : ''
+        }${window.location.hash || ''}`;
+        window.history?.replaceState?.({}, '', cleanUrl);
+        return fromUrl;
+      }
+      const saved = window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+      if (saved && saved.trim()) {
+        memoryActiveWorkspaceId = saved.trim();
+        return saved.trim();
+      }
+    } catch {
+      return memoryActiveWorkspaceId;
+    }
+  }
+  return memoryActiveWorkspaceId;
+}
+
+export function setStoredActiveWorkspaceId(workspaceId: string | null) {
+  memoryActiveWorkspaceId = workspaceId;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      if (workspaceId && workspaceId.trim()) {
+        window.localStorage.setItem(
+          ACTIVE_WORKSPACE_STORAGE_KEY,
+          workspaceId.trim()
+        );
+      } else {
+        window.localStorage.removeItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
 
 export function setActiveRolePreviewHeader(role: WorkspaceRole | null) {
   activeRolePreviewHeader = role;
@@ -321,6 +369,7 @@ export async function logoutAuthApi(): Promise<void> {
     // Ignore offline error on logout
   }
   setStoredAuthToken(null);
+  setStoredActiveWorkspaceId(null);
   setStoredSignedOut(true);
 }
 
@@ -785,6 +834,27 @@ export async function disconnectAccount(id: string): Promise<void> {
   } catch {
     fallbackAccounts = fallbackAccounts.filter((a) => a.id !== id);
   }
+}
+
+export async function moveAccountWorkspaceApi(
+  accountId: string,
+  targetWorkspaceId: string
+): Promise<ConnectedAccount> {
+  const res = await fetch(
+    `${SERVER_BASE_URL}/api/accounts/${encodeURIComponent(
+      accountId
+    )}/move-workspace`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ targetWorkspaceId }),
+    }
+  );
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(json.error || 'Could not move channel to workspace.');
+  }
+  return json.account;
 }
 
 async function appendUriToFormData(

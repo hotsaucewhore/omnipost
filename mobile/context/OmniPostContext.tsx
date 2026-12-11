@@ -64,11 +64,13 @@ import {
   fetchWorkspaceMembersApi,
   fetchWorkspacesApi,
   fillEvergreenSlotsApi,
+  getStoredActiveWorkspaceId,
   getStoredSignedOut,
   inviteWorkspaceMemberApi,
   loginAuthApi,
   loginDemoFounderApi,
   logoutAuthApi,
+  moveAccountWorkspaceApi,
   patchAccount,
   patchJobScheduleApi,
   patchWorkspaceSettingsApi,
@@ -82,6 +84,7 @@ import {
   revokeWorkspaceApiKeyApi,
   saveMediaVaultAssetApi,
   setActiveRolePreviewHeader,
+  setStoredActiveWorkspaceId,
   submitTeamDecisionApi,
   syncAnalyticsApi,
   syncInboxApi,
@@ -196,7 +199,7 @@ interface OmniPostContextValue {
   setPrefillScheduleIso: (iso: string | null) => void;
   preferredPostsFilter: PostsTabFilter;
   setPreferredPostsFilter: (tab: PostsTabFilter) => void;
-  refreshAll: () => Promise<void>;
+  refreshAll: (overrideWorkspaceId?: string) => Promise<void>;
   connectSandbox: (
     group: AccountGroupId,
     handle?: string,
@@ -205,6 +208,10 @@ interface OmniPostContextValue {
   connectLiveBluesky: (identifier: string, appPassword: string) => Promise<void>;
   toggleSimulateFailure: (accountId: string, nextValue: boolean) => Promise<void>;
   removeAccount: (accountId: string) => Promise<void>;
+  moveAccountToWorkspace: (
+    accountId: string,
+    targetWorkspaceId: string
+  ) => Promise<void>;
   recordCreatedJob: (job: PublishJob) => void;
   publishScheduledNow: (jobId: string) => Promise<void>;
   rescheduleJob: (
@@ -317,8 +324,10 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
   const [workspaceAccountCounts, setWorkspaceAccountCounts] = useState<
     Record<string, number>
   >({});
-  const [activeWorkspaceId, setActiveWorkspaceId] =
-    useState<string>(DEFAULT_WORKSPACE_ID);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(
+    () => getStoredActiveWorkspaceId() || DEFAULT_WORKSPACE_ID
+  );
+  const refreshSeqRef = useRef<number>(0);
 
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [liveConfigured, setLiveConfigured] = useState<
@@ -425,65 +434,81 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
     [usage.fullAnalyticsHistory, openBillingModal]
   );
 
-  const refreshAll = useCallback(async () => {
-    if (isSignedOut) return;
+  const refreshAll = useCallback(
+    async (overrideWorkspaceId?: string) => {
+      if (isSignedOut) return;
+      const seq = ++refreshSeqRef.current;
 
-    const wsRes = await fetchWorkspacesApi();
-    let effectiveWsId = activeWorkspaceId;
-    if (wsRes.workspaces.length > 0) {
-      setWorkspaces(wsRes.workspaces);
-      setWorkspaceAccountCounts(wsRes.accountCounts);
-      if (!wsRes.workspaces.some((w) => w.id === activeWorkspaceId)) {
-        effectiveWsId = wsRes.workspaces[0].id;
-        setActiveWorkspaceId(effectiveWsId);
+      const wsRes = await fetchWorkspacesApi();
+      if (seq !== refreshSeqRef.current) return;
+
+      const desiredWsId =
+        overrideWorkspaceId ||
+        getStoredActiveWorkspaceId() ||
+        activeWorkspaceId;
+      let effectiveWsId = desiredWsId;
+
+      if (wsRes.workspaces.length > 0) {
+        setWorkspaces(wsRes.workspaces);
+        setWorkspaceAccountCounts(wsRes.accountCounts);
+        if (!wsRes.workspaces.some((w) => w.id === desiredWsId)) {
+          effectiveWsId = wsRes.workspaces[0].id;
+        }
+        if (effectiveWsId !== activeWorkspaceId) {
+          setActiveWorkspaceId(effectiveWsId);
+        }
+        setStoredActiveWorkspaceId(effectiveWsId);
       }
-    }
 
-    const effectiveRange: AnalyticsTimeRange =
-      user.planTier === 'free' ? '7d' : analyticsRange;
+      const effectiveRange: AnalyticsTimeRange =
+        user.planTier === 'free' ? '7d' : analyticsRange;
 
-    const [
-      meRes,
-      accStatus,
-      latestJobs,
-      latestPresets,
-      latestAnalytics,
-      latestMembers,
-      latestInbox,
-      latestBio,
-      latestApiKeys,
-      latestVault,
-    ] = await Promise.all([
-      fetchMeAndUsageApi(effectiveWsId),
-      fetchAccountsAndStatus(effectiveWsId),
-      fetchJobs(effectiveWsId),
-      fetchPresetsApi(effectiveWsId),
-      fetchAnalyticsApi(effectiveWsId, effectiveRange),
-      fetchWorkspaceMembersApi(effectiveWsId),
-      fetchInboxApi(effectiveWsId, inboxFilter),
-      fetchWorkspaceBioConfigApi(effectiveWsId).catch(() => null),
-      fetchWorkspaceApiKeysApi(effectiveWsId),
-      fetchMediaVaultApi(effectiveWsId),
-    ]);
+      const [
+        meRes,
+        accStatus,
+        latestJobs,
+        latestPresets,
+        latestAnalytics,
+        latestMembers,
+        latestInbox,
+        latestBio,
+        latestApiKeys,
+        latestVault,
+      ] = await Promise.all([
+        fetchMeAndUsageApi(effectiveWsId),
+        fetchAccountsAndStatus(effectiveWsId),
+        fetchJobs(effectiveWsId),
+        fetchPresetsApi(effectiveWsId),
+        fetchAnalyticsApi(effectiveWsId, effectiveRange),
+        fetchWorkspaceMembersApi(effectiveWsId),
+        fetchInboxApi(effectiveWsId, inboxFilter),
+        fetchWorkspaceBioConfigApi(effectiveWsId).catch(() => null),
+        fetchWorkspaceApiKeysApi(effectiveWsId),
+        fetchMediaVaultApi(effectiveWsId),
+      ]);
 
-    setUser(meRes.user);
-    setUsage(meRes.usage);
-    if (!meRes.usage.fullAnalyticsHistory && analyticsRange !== '7d') {
-      setAnalyticsRangeState('7d');
-    }
-    setAccounts(accStatus.accounts);
-    setLiveConfigured(accStatus.liveConfigured);
-    setRelayOnline(accStatus.relayOnline);
-    setJobs(latestJobs);
-    setPresets(latestPresets);
-    setAnalytics(latestAnalytics);
-    setMembers(latestMembers);
-    setInboxComments(latestInbox.comments);
-    setUnansweredInboxCount(latestInbox.unansweredCount);
-    if (latestBio) setBioConfig(latestBio);
-    setApiKeys(latestApiKeys);
-    setVaultAssets(latestVault);
-  }, [activeWorkspaceId, analyticsRange, inboxFilter, isSignedOut, user.planTier]);
+      if (seq !== refreshSeqRef.current) return;
+
+      setUser(meRes.user);
+      setUsage(meRes.usage);
+      if (!meRes.usage.fullAnalyticsHistory && analyticsRange !== '7d') {
+        setAnalyticsRangeState('7d');
+      }
+      setAccounts(accStatus.accounts);
+      setLiveConfigured(accStatus.liveConfigured);
+      setRelayOnline(accStatus.relayOnline);
+      setJobs(latestJobs);
+      setPresets(latestPresets);
+      setAnalytics(latestAnalytics);
+      setMembers(latestMembers);
+      setInboxComments(latestInbox.comments);
+      setUnansweredInboxCount(latestInbox.unansweredCount);
+      if (latestBio) setBioConfig(latestBio);
+      setApiKeys(latestApiKeys);
+      setVaultAssets(latestVault);
+    },
+    [activeWorkspaceId, analyticsRange, inboxFilter, isSignedOut, user.planTier]
+  );
 
   useEffect(() => {
     void refreshAll();
@@ -495,11 +520,16 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
       workspaces: BrandWorkspace[];
       usage: PlanUsageSummary;
     }) => {
-      const firstWsId = res.workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID;
+      const storedId = getStoredActiveWorkspaceId();
+      const targetWsId =
+        storedId && res.workspaces.some((w) => w.id === storedId)
+          ? storedId
+          : res.workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID;
       setUser(res.user);
       setUsage(res.usage);
       setWorkspaces(res.workspaces.length > 0 ? res.workspaces : [DEFAULT_WS]);
-      setActiveWorkspaceId(firstWsId);
+      setStoredActiveWorkspaceId(targetWsId);
+      setActiveWorkspaceId(targetWsId);
       setEditingJob(null);
       setAnalyticsRangeState(
         res.usage.fullAnalyticsHistory ? '30d' : '7d'
@@ -567,6 +597,8 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
 
   const selectWorkspace = useCallback((id: string) => {
     setEditingJob(null);
+    setStoredActiveWorkspaceId(id);
+    setAccounts([]);
     setActiveWorkspaceId(id);
   }, []);
 
@@ -578,8 +610,14 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
           accentColor,
           seedDemoAccounts
         );
+        setStoredActiveWorkspaceId(created.id);
+        setWorkspaces((prev) => [
+          ...prev.filter((w) => w.id !== created.id),
+          created,
+        ]);
+        setAccounts([]);
         setActiveWorkspaceId(created.id);
-        await refreshAll();
+        await refreshAll(created.id);
         return created;
       } catch (err: any) {
         if (err instanceof PlanLimitError || err?.code === 'PLAN_LIMIT_REACHED') {
@@ -600,6 +638,7 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
       setWorkspaces(wsRes.workspaces);
       setWorkspaceAccountCounts(wsRes.accountCounts);
       if (activeWorkspaceId === id && wsRes.workspaces[0]) {
+        setStoredActiveWorkspaceId(wsRes.workspaces[0].id);
         setActiveWorkspaceId(wsRes.workspaces[0].id);
       }
       const meRes = await fetchMeAndUsageApi(wsRes.workspaces[0]?.id);
@@ -750,6 +789,14 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
       await refreshAll();
     },
     [refreshAll]
+  );
+
+  const moveAccountToWorkspace = useCallback(
+    async (accountId: string, targetWorkspaceId: string) => {
+      await moveAccountWorkspaceApi(accountId, targetWorkspaceId);
+      await refreshAll(activeWorkspaceId);
+    },
+    [activeWorkspaceId, refreshAll]
   );
 
   const recordCreatedJob = useCallback(
@@ -1141,6 +1188,7 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
         connectLiveBluesky,
         toggleSimulateFailure,
         removeAccount,
+        moveAccountToWorkspace,
         recordCreatedJob,
         publishScheduledNow,
         rescheduleJob,

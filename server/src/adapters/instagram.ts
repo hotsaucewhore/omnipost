@@ -27,7 +27,10 @@ export const instagramAdapter: PlatformAdapter = {
     };
   },
 
-  async exchangeCodeForToken(code: string, redirectUri: string): Promise<OAuthTokenBundle> {
+  async listCandidateAccounts(
+    code: string,
+    redirectUri: string
+  ): Promise<OAuthTokenBundle[]> {
     const tokenParams = new URLSearchParams({
       client_id: process.env.META_APP_ID ?? '',
       client_secret: process.env.META_APP_SECRET ?? '',
@@ -42,14 +45,16 @@ export const instagramAdapter: PlatformAdapter = {
       throw new Error(tokenJson.error?.message || 'Instagram Meta OAuth failed');
     }
 
-    // Discover connected Instagram Business/Creator account via Facebook Pages (and Business Portfolios)
+    // Discover ALL connected Instagram Business/Creator accounts across Facebook Pages & Business Portfolios
     const pagesRes = await fetch(
       `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}&access_token=${tokenJson.access_token}`
     );
     const pagesJson: any = await pagesRes.json();
-    let allPages: any[] = Array.isArray(pagesJson?.data) ? [...pagesJson.data] : [];
+    const allPages: any[] = Array.isArray(pagesJson?.data)
+      ? [...pagesJson.data]
+      : [];
 
-    if (allPages.length === 0) {
+    try {
       const bizRes = await fetch(
         `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}},client_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}}&access_token=${tokenJson.access_token}`
       );
@@ -62,17 +67,32 @@ export const instagramAdapter: PlatformAdapter = {
           allPages.push(...b.client_pages.data);
         }
       }
+    } catch {
+      // Non-fatal if business_management scope is restricted
     }
 
-    const pageWithIg = allPages.find(
-      (p: any) =>
-        p?.instagram_business_account?.id || p?.connected_instagram_account?.id
-    );
-    const igAcc =
-      pageWithIg?.instagram_business_account ||
-      pageWithIg?.connected_instagram_account;
-    if (!igAcc?.id) {
-      const pageNames = allPages.map((p: any) => p?.name).filter(Boolean);
+    const uniqueIg = new Map<string, OAuthTokenBundle>();
+    for (const p of allPages) {
+      const igAcc =
+        p?.instagram_business_account || p?.connected_instagram_account;
+      if (!igAcc?.id) continue;
+      const igId = String(igAcc.id);
+      if (!uniqueIg.has(igId)) {
+        uniqueIg.set(igId, {
+          accessToken: tokenJson.access_token,
+          expiresInSec: tokenJson.expires_in,
+          externalAccountId: igId,
+          handle: igAcc.username ? `@${igAcc.username}` : '@ig.creator',
+          displayName: String(igAcc.name || p?.name || 'Instagram Creator'),
+        });
+      }
+    }
+
+    const candidates = Array.from(uniqueIg.values());
+    if (candidates.length === 0) {
+      const pageNames = Array.from(
+        new Set(allPages.map((p: any) => p?.name).filter(Boolean))
+      );
       const detail =
         pageNames.length > 0
           ? `Found Facebook Page (${pageNames.join(', ')}), but Instagram isn't finished linking to that Page yet (check Instagram app -> Edit Profile -> Page, and make sure Instagram is switched to Creator/Business).`
@@ -80,13 +100,15 @@ export const instagramAdapter: PlatformAdapter = {
       throw new Error(detail);
     }
 
-    return {
-      accessToken: tokenJson.access_token,
-      expiresInSec: tokenJson.expires_in,
-      externalAccountId: igAcc.id,
-      handle: igAcc.username ? `@${igAcc.username}` : '@ig.creator',
-      displayName: igAcc.name || pageWithIg.name || 'Instagram Creator',
-    };
+    return candidates;
+  },
+
+  async exchangeCodeForToken(
+    code: string,
+    redirectUri: string
+  ): Promise<OAuthTokenBundle> {
+    const candidates = await this.listCandidateAccounts!(code, redirectUri);
+    return candidates[0];
   },
 
   async publishVideo(ctx: PublishAdapterContext) {

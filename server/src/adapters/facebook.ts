@@ -23,7 +23,10 @@ export const facebookAdapter: PlatformAdapter = {
     };
   },
 
-  async exchangeCodeForToken(code: string, redirectUri: string): Promise<OAuthTokenBundle> {
+  async listCandidateAccounts(
+    code: string,
+    redirectUri: string
+  ): Promise<OAuthTokenBundle[]> {
     const tokenParams = new URLSearchParams({
       client_id: process.env.META_APP_ID ?? '',
       client_secret: process.env.META_APP_SECRET ?? '',
@@ -42,35 +45,56 @@ export const facebookAdapter: PlatformAdapter = {
       `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=${tokenJson.access_token}`
     );
     const pagesJson: any = await pagesRes.json();
-    let firstPage = pagesJson?.data?.[0];
+    const rawPages: any[] = Array.isArray(pagesJson?.data)
+      ? [...pagesJson.data]
+      : [];
 
-    if (!firstPage?.id || !firstPage?.access_token) {
+    try {
       const bizRes = await fetch(
         `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,access_token},client_pages{id,name,access_token}&access_token=${tokenJson.access_token}`
       );
       const bizJson: any = await bizRes.json();
       for (const b of bizJson?.data ?? []) {
-        const candidate =
-          b?.owned_pages?.data?.[0] || b?.client_pages?.data?.[0];
-        if (candidate?.id && candidate?.access_token) {
-          firstPage = candidate;
-          break;
+        if (Array.isArray(b?.owned_pages?.data)) {
+          rawPages.push(...b.owned_pages.data);
         }
+        if (Array.isArray(b?.client_pages?.data)) {
+          rawPages.push(...b.client_pages.data);
+        }
+      }
+    } catch {
+      // Non-fatal if business_management scope is restricted
+    }
+
+    const uniqueById = new Map<string, OAuthTokenBundle>();
+    for (const p of rawPages) {
+      if (!p?.id || !p?.access_token) continue;
+      const pageId = String(p.id);
+      if (!uniqueById.has(pageId)) {
+        uniqueById.set(pageId, {
+          accessToken: String(p.access_token),
+          externalAccountId: pageId,
+          handle: String(p.name || 'Facebook Page'),
+          displayName: String(p.name || 'Facebook Page'),
+        });
       }
     }
 
-    if (!firstPage?.id || !firstPage?.access_token) {
+    const candidates = Array.from(uniqueById.values());
+    if (candidates.length === 0) {
       throw new Error(
         'No managed Facebook Page found on this Meta login. Open https://www.facebook.com/settings/?tab=business_tools, remove OmniPost to reset cached permissions, and Sign in live again checking your Facebook Page.'
       );
     }
+    return candidates;
+  },
 
-    return {
-      accessToken: firstPage.access_token, // Page access token is required for Page Video/Reels publishing
-      externalAccountId: firstPage.id,
-      handle: firstPage.name,
-      displayName: firstPage.name,
-    };
+  async exchangeCodeForToken(
+    code: string,
+    redirectUri: string
+  ): Promise<OAuthTokenBundle> {
+    const candidates = await this.listCandidateAccounts!(code, redirectUri);
+    return candidates[0];
   },
 
   async publishVideo(ctx: PublishAdapterContext) {

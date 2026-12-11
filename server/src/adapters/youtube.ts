@@ -14,7 +14,7 @@ export const youtubeAdapter: PlatformAdapter = {
       redirect_uri: redirectUri,
       response_type: 'code',
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: 'select_account consent',
       state,
       scope: [
         'https://www.googleapis.com/auth/youtube.upload',
