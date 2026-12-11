@@ -44,7 +44,11 @@ export interface PublishAdapterContext {
 export interface PlatformAdapter {
   accountGroup: AccountGroupId;
   isLiveConfigured(): boolean;
-  getOAuthUrl(redirectUri: string, state: string): { authUrl: string; codeVerifier?: string };
+  getOAuthUrl(
+    redirectUri: string,
+    state: string,
+    opts?: { forceReauth?: boolean }
+  ): { authUrl: string; codeVerifier?: string };
   exchangeCodeForToken(
     code: string,
     redirectUri: string,

@@ -1369,10 +1369,19 @@ export function createApp() {
         ? req.query.workspaceId.trim()
         : '';
     const wsId = rawWsId || DEFAULT_WORKSPACE_ID;
+    const wsRecord = store.getWorkspaceById(wsId);
+    const ownerWsCount = wsRecord?.ownerUserId
+      ? store.getWorkspaces(wsRecord.ownerUserId).length
+      : 1;
+    const forceReauth =
+      req.query.reauth === '1' || req.query.reauth === 'true' || ownerWsCount > 1;
+
     const baseUrl = resolvePublicServerOrigin(req);
     const redirectUri = `${baseUrl}/api/oauth/${group}/callback`;
     const state = crypto.randomBytes(16).toString('hex');
-    const { authUrl, codeVerifier } = adapter.getOAuthUrl(redirectUri, state);
+    const { authUrl, codeVerifier } = adapter.getOAuthUrl(redirectUri, state, {
+      forceReauth,
+    });
 
     pendingOAuthStates.set(state, {
       group,
@@ -1416,6 +1425,92 @@ export function createApp() {
             ),
           ];
 
+      const ws = store.getWorkspaceById(saved.workspaceId);
+      const wsName = ws?.name || 'Active Workspace';
+      const ownerWorkspaces = ws?.ownerUserId
+        ? store.getWorkspaces(ws.ownerUserId)
+        : [];
+      const usedMap = new Map<string, string>();
+      for (const ow of ownerWorkspaces) {
+        if (ow.id === saved.workspaceId) continue;
+        const acc = store.getAccountByGroup(saved.group, ow.id);
+        if (acc && acc.mode === 'live') {
+          if (acc.externalAccountId) {
+            usedMap.set(`id:${acc.externalAccountId}`, ow.name);
+          }
+          usedMap.set(`handle:${acc.handle.toLowerCase()}`, ow.name);
+        }
+      }
+
+      const baseUrl = resolvePublicServerOrigin(req);
+      const webReturnUrl = (
+        process.env.PUBLIC_WEB_URL || baseUrl
+      ).replace(/\/+$/, '');
+      const incognitoStartUrl = `${baseUrl}/api/oauth/${
+        saved.group
+      }/start?workspaceId=${encodeURIComponent(saved.workspaceId)}&reauth=1`;
+      const returnAccountsUrl = `${webReturnUrl}/accounts?workspaceId=${encodeURIComponent(
+        saved.workspaceId
+      )}`;
+
+      const singleExistingWsName =
+        candidates.length === 1
+          ? usedMap.get(`id:${candidates[0].externalAccountId}`) ||
+            usedMap.get(`handle:${candidates[0].handle.toLowerCase()}`)
+          : undefined;
+
+      // Guard: if OAuth silently returned ONLY an account already linked to another workspace (e.g. "Mikey's Brand"),
+      // pause BEFORE saving so it never hijacks the new workspace!
+      if (candidates.length === 1 && singleExistingWsName) {
+        pruneExpiredOAuthMaps();
+        const pickToken = crypto.randomBytes(16).toString('hex');
+        pendingOAuthCandidatePicks.set(pickToken, {
+          group: saved.group,
+          workspaceId: saved.workspaceId,
+          candidates,
+          expiresAtMs: Date.now() + 10 * 60 * 1000,
+        });
+        const c = candidates[0];
+        const isMetaPageGroup =
+          saved.group === 'facebook' || saved.group === 'instagram';
+        const metaHelpHtml = isMetaPageGroup
+          ? `<div style="margin-top:12px;padding:12px 14px;border-radius:9px;background:#F5F4F0;border:1px solid #E5E3DC;text-align:left;font-size:12.5px;line-height:1.5;color:#4A4945;"><strong>Adding a 2nd Page or Instagram under your same Facebook login?</strong><br/>1. Open <a href="https://www.facebook.com/settings/?tab=business_tools" target="_blank" rel="noopener" style="color:#D95D39;font-weight:600;">Facebook Business Integrations ↗</a> → click <strong>OmniPost → View and edit</strong> and check the box for your new Page &amp; Instagram (or click Remove to reset).<br/>2. Then click <a href="${escapeHtml(
+              incognitoStartUrl
+            )}" style="color:#181816;font-weight:600;">Retry Connect</a>.</div>`
+          : '';
+
+        res
+          .status(200)
+          .send(
+            `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Switch Account · OmniPost</title><script>try{window.localStorage.setItem('omnipost_active_workspace_v1',${JSON.stringify(
+              saved.workspaceId
+            )});}catch(e){}</script></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:30px;max-width:480px;width:100%;"><div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FDF2EE;color:#D95D39;font-size:12px;font-weight:600;margin-bottom:12px;">Stopped Auto-Link to Protect “${escapeHtml(
+              wsName
+            )}”</div><h2 style="margin:0 0 8px;font-size:19px;letter-spacing:-0.3px;">Browser returned ${escapeHtml(
+              c.displayName
+            )} (${escapeHtml(
+              c.handle
+            )})</h2><p style="margin:0 0 16px;font-size:13.5px;color:#6E6D68;line-height:1.55;">That channel is already linked to <strong>${escapeHtml(
+              singleExistingWsName
+            )}</strong>. Because your browser is signed into ${escapeHtml(
+              singleExistingWsName
+            )}’s session, the platform tried to reuse it automatically.</p><div style="padding:14px;border-radius:10px;background:#F5F4F0;border:1px solid #E5E3DC;margin-bottom:12px;"><div style="font-size:13px;font-weight:600;color:#181816;margin-bottom:6px;">Fastest fix — connect your new account in Incognito:</div><div style="font-size:12.5px;color:#6E6D68;line-height:1.5;margin-bottom:10px;">Copy this link, press <strong>Ctrl + Shift + N</strong> (Incognito / Private window with no ${escapeHtml(
+              singleExistingWsName
+            )} cookies), and paste it to log into your new brand’s account:</div><div style="display:flex;gap:8px;"><input id="incogInput" readonly value="${escapeHtml(
+              incognitoStartUrl
+            )}" style="flex:1;padding:8px 10px;border:1px solid #D8D5CD;border-radius:7px;background:#FFFFFF;font-size:12px;color:#181816;"/><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('incogInput').value);this.textContent='Copied!';" style="padding:8px 14px;border:none;border-radius:7px;background:#181816;color:#FFFFFF;font-size:12.5px;font-weight:600;cursor:pointer;">Copy Link</button></div></div>${metaHelpHtml}<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid #E5E3DC;"><a href="${escapeHtml(
+              returnAccountsUrl
+            )}" style="font-size:13px;font-weight:600;color:#181816;text-decoration:none;">← Back to ${escapeHtml(
+              wsName
+            )}</a><form method="POST" action="/api/oauth/select-candidate" style="margin:0;"><input type="hidden" name="pickToken" value="${escapeHtml(
+              pickToken
+            )}"/><input type="hidden" name="candidateIndex" value="0"/><button type="submit" style="padding:7px 11px;border:1px solid #E5E3DC;border-radius:7px;background:#FFFFFF;color:#6E6D68;font-size:12px;cursor:pointer;">Link ${escapeHtml(
+              c.handle
+            )} anyway</button></form></div></div></body></html>`
+          );
+        return;
+      }
+
       if (candidates.length > 1) {
         pruneExpiredOAuthMaps();
         const pickToken = crypto.randomBytes(16).toString('hex');
@@ -1425,23 +1520,6 @@ export function createApp() {
           candidates,
           expiresAtMs: Date.now() + 10 * 60 * 1000,
         });
-
-        const ws = store.getWorkspaceById(saved.workspaceId);
-        const wsName = ws?.name || 'Active Workspace';
-        const ownerWorkspaces = ws?.ownerUserId
-          ? store.getWorkspaces(ws.ownerUserId)
-          : [];
-        const usedMap = new Map<string, string>();
-        for (const ow of ownerWorkspaces) {
-          if (ow.id === saved.workspaceId) continue;
-          const acc = store.getAccountByGroup(saved.group, ow.id);
-          if (acc && acc.mode === 'live') {
-            if (acc.externalAccountId) {
-              usedMap.set(`id:${acc.externalAccountId}`, ow.name);
-            }
-            usedMap.set(`handle:${acc.handle.toLowerCase()}`, ow.name);
-          }
-        }
 
         const itemsHtml = candidates
           .map((c, idx) => {
@@ -1473,7 +1551,9 @@ export function createApp() {
               wsName
             )}”</h2><p style="margin:0 0 18px;font-size:13.5px;color:#6E6D68;line-height:1.5;">Your login manages multiple channels. Select which one to link to <strong>${escapeHtml(
               wsName
-            )}</strong>:</p><div style="display:flex;flex-direction:column;gap:10px;">${itemsHtml}</div></div></body></html>`
+            )}</strong>:</p><div style="display:flex;flex-direction:column;gap:10px;">${itemsHtml}</div><div style="margin-top:16px;padding-top:14px;border-top:1px solid #E5E3DC;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="font-size:12px;color:#6E6D68;">Need a different login?</span><button type="button" onclick="navigator.clipboard.writeText(${JSON.stringify(
+              incognitoStartUrl
+            )});this.textContent='Copied Incognito Link!';" style="padding:6px 11px;border:1px solid #D8D5CD;border-radius:7px;background:#F5F4F0;color:#181816;font-size:12px;font-weight:600;cursor:pointer;">Copy Link for Incognito</button></div></div></body></html>`
           );
         return;
       }

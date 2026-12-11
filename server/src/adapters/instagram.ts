@@ -12,13 +12,17 @@ export const instagramAdapter: PlatformAdapter = {
     return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
   },
 
-  getOAuthUrl(redirectUri: string, state: string) {
+  getOAuthUrl(
+    redirectUri: string,
+    state: string,
+    opts?: { forceReauth?: boolean }
+  ) {
     const params = new URLSearchParams({
       client_id: process.env.META_APP_ID ?? '',
       redirect_uri: redirectUri,
       state,
       response_type: 'code',
-      auth_type: 'rerequest',
+      auth_type: opts?.forceReauth ? 'reauthenticate' : 'rerequest',
       scope:
         'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management',
     });

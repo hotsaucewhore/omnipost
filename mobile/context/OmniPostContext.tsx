@@ -514,6 +514,24 @@ export function OmniPostProvider({ children }: { children: React.ReactNode }) {
     void refreshAll();
   }, [refreshAll]);
 
+  // Auto-refresh active workspace accounts when returning from an Incognito OAuth window
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || isSignedOut) {
+      return;
+    }
+    const onFocusOrVisible = () => {
+      if (window.document.visibilityState === 'visible') {
+        void refreshAll(activeWorkspaceId);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    window.document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      window.document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [activeWorkspaceId, isSignedOut, refreshAll]);
+
   const applyAuthenticatedSession = useCallback(
     async (res: {
       user: AuthUser;

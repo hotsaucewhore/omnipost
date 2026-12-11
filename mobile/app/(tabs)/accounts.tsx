@@ -44,17 +44,43 @@ export default function AccountsManagerScreen() {
   const otherWorkspaces = workspaces.filter((w) => w.id !== activeWorkspace.id);
   const [movingAccountId, setMovingAccountId] = useState<string | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
+  const [copiedIncognitoGroup, setCopiedIncognitoGroup] =
+    useState<AccountGroupId | null>(null);
+
+  const buildLiveOAuthUrl = (groupId: AccountGroupId, forceReauth = false) =>
+    `${SERVER_BASE_URL}/api/oauth/${groupId}/start?workspaceId=${encodeURIComponent(
+      activeWorkspace.id
+    )}${forceReauth ? '&reauth=1' : ''}`;
 
   const startLiveOAuth = (groupId: AccountGroupId) => {
     setStoredActiveWorkspaceId(activeWorkspace.id);
-    const oauthUrl = `${SERVER_BASE_URL}/api/oauth/${groupId}/start?workspaceId=${encodeURIComponent(
-      activeWorkspace.id
-    )}`;
+    const oauthUrl = buildLiveOAuthUrl(groupId, otherWorkspaces.length > 0);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.location.href = oauthUrl;
       return;
     }
     void Linking.openURL(oauthUrl);
+  };
+
+  const copyIncognitoOAuthLink = async (groupId: AccountGroupId) => {
+    setStoredActiveWorkspaceId(activeWorkspace.id);
+    const oauthUrl = buildLiveOAuthUrl(groupId, true);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        await window.navigator.clipboard.writeText(oauthUrl);
+      } catch {
+        const ta = window.document.createElement('textarea');
+        ta.value = oauthUrl;
+        window.document.body.appendChild(ta);
+        ta.select();
+        window.document.execCommand('copy');
+        window.document.body.removeChild(ta);
+      }
+      setCopiedIncognitoGroup(groupId);
+      setTimeout(() => {
+        setCopiedIncognitoGroup((cur) => (cur === groupId ? null : cur));
+      }, 4500);
+    }
   };
 
   const [customHandles, setCustomHandles] = useState<
@@ -177,13 +203,9 @@ export default function AccountsManagerScreen() {
                 }}
               >
                 <Text style={{ fontWeight: '600', color: palette.text }}>
-                  Multi-brand tip:{' '}
+                  Connecting a 2nd brand’s accounts?{' '}
                 </Text>
-                YouTube & Meta (Facebook/Instagram) let you choose which brand
-                channel or Page to attach during sign-in. For TikTok, X, or
-                Threads, switch to this brand’s login in your browser (or use
-                “Switch account” on the authorization screen) so it connects the
-                new handle instead of an older workspace’s session.
+                Click <Text style={{ fontWeight: '600', color: palette.text }}>Incognito link</Text> next to any platform, open an Incognito window (<Text style={{ fontWeight: '600', color: palette.text }}>Ctrl + Shift + N</Text>), and paste the link. That signs into your new brand cleanly with zero “{otherWorkspaces[0]?.name || 'other brand'}” cookies—and syncs back here automatically when you close Incognito.
               </Text>
             </View>
           )}
@@ -350,22 +372,44 @@ export default function AccountsManagerScreen() {
                       )}
 
                       {!isBluesky && hasLiveKeys && connected.mode !== 'live' && (
-                        <Pressable
-                          onPress={() => startLiveOAuth(group.id)}
-                          style={[
-                            styles.solidSmallBtn,
-                            { backgroundColor: palette.ctaBg },
-                          ]}
-                        >
-                          <Text
+                        <>
+                          {otherWorkspaces.length > 0 && Platform.OS === 'web' && (
+                            <Pressable
+                              onPress={() => void copyIncognitoOAuthLink(group.id)}
+                              style={[
+                                styles.outlineSmallBtn,
+                                { borderColor: palette.borderStrong },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.outlineSmallBtnText,
+                                  { color: palette.text },
+                                ]}
+                              >
+                                {copiedIncognitoGroup === group.id
+                                  ? 'Copied! Paste in Ctrl+Shift+N'
+                                  : 'Incognito link'}
+                              </Text>
+                            </Pressable>
+                          )}
+                          <Pressable
+                            onPress={() => startLiveOAuth(group.id)}
                             style={[
-                              styles.solidSmallBtnText,
-                              { color: palette.ctaText },
+                              styles.solidSmallBtn,
+                              { backgroundColor: palette.ctaBg },
                             ]}
                           >
-                            Sign in live
-                          </Text>
-                        </Pressable>
+                            <Text
+                              style={[
+                                styles.solidSmallBtnText,
+                                { color: palette.ctaText },
+                              ]}
+                            >
+                              Sign in live
+                            </Text>
+                          </Pressable>
+                        </>
                       )}
 
                       {otherWorkspaces.length > 0 && (
@@ -448,6 +492,30 @@ export default function AccountsManagerScreen() {
                           </Text>
                         </Pressable>
                       )}
+
+                      {!isBluesky &&
+                        hasLiveKeys &&
+                        otherWorkspaces.length > 0 &&
+                        Platform.OS === 'web' && (
+                          <Pressable
+                            onPress={() => void copyIncognitoOAuthLink(group.id)}
+                            style={[
+                              styles.outlineSmallBtn,
+                              { borderColor: palette.borderStrong },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.outlineSmallBtnText,
+                                { color: palette.text },
+                              ]}
+                            >
+                              {copiedIncognitoGroup === group.id
+                                ? 'Copied! Paste in Ctrl+Shift+N'
+                                : 'Incognito link'}
+                            </Text>
+                          </Pressable>
+                        )}
 
                       <Pressable
                         onPress={() =>
