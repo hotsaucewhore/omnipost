@@ -18,7 +18,8 @@ export const facebookAdapter: PlatformAdapter = {
       redirect_uri: redirectUri,
       state,
       response_type: 'code',
-      auth_type: opts?.forceReauth ? 'reauthenticate' : 'rerequest',
+      auth_type: opts?.forceReauth ? 'reauthorize' : 'rerequest',
+      ...(opts?.forceReauth ? { enable_profile_selector: 'true' } : {}),
       scope:
         'pages_show_list,pages_read_engagement,pages_manage_posts,business_management',
     });
@@ -77,6 +78,7 @@ export const facebookAdapter: PlatformAdapter = {
       if (!uniqueById.has(pageId)) {
         uniqueById.set(pageId, {
           accessToken: String(p.access_token),
+          rawUserAccessToken: String(tokenJson.access_token),
           externalAccountId: pageId,
           handle: String(p.name || 'Facebook Page'),
           displayName: String(p.name || 'Facebook Page'),

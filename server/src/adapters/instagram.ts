@@ -22,7 +22,8 @@ export const instagramAdapter: PlatformAdapter = {
       redirect_uri: redirectUri,
       state,
       response_type: 'code',
-      auth_type: opts?.forceReauth ? 'reauthenticate' : 'rerequest',
+      auth_type: opts?.forceReauth ? 'reauthorize' : 'rerequest',
+      ...(opts?.forceReauth ? { enable_profile_selector: 'true' } : {}),
       scope:
         'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management',
     });
@@ -84,6 +85,7 @@ export const instagramAdapter: PlatformAdapter = {
       if (!uniqueIg.has(igId)) {
         uniqueIg.set(igId, {
           accessToken: tokenJson.access_token,
+          rawUserAccessToken: String(tokenJson.access_token),
           expiresInSec: tokenJson.expires_in,
           externalAccountId: igId,
           handle: igAcc.username ? `@${igAcc.username}` : '@ig.creator',

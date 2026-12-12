@@ -19,6 +19,7 @@ export interface StoredAccountRecord extends ConnectedAccount {
 
 export interface OAuthTokenBundle {
   accessToken: string;
+  rawUserAccessToken?: string;
   refreshToken?: string;
   expiresInSec?: number;
   externalAccountId: string;

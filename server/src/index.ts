@@ -1431,12 +1431,33 @@ export function createApp() {
         ? store.getWorkspaces(ws.ownerUserId)
         : [];
       const usedMap = new Map<string, string>();
+      const byExternalId = new Map<string, OAuthTokenBundle>();
+      for (const c of candidates) {
+        if (c.externalAccountId) {
+          byExternalId.set(c.externalAccountId, c);
+        }
+      }
+
       for (const ow of ownerWorkspaces) {
         if (ow.id === saved.workspaceId) continue;
         const acc = store.getAccountByGroup(saved.group, ow.id);
         if (acc && acc.mode === 'live') {
           if (acc.externalAccountId) {
             usedMap.set(`id:${acc.externalAccountId}`, ow.name);
+            // Keep sibling workspaces' tokens fresh whenever a shared Meta login re-authorizes multiple assets
+            const freshMatch = byExternalId.get(acc.externalAccountId);
+            if (freshMatch && freshMatch.accessToken) {
+              store.upsertAccount({
+                ...acc,
+                accessToken: freshMatch.accessToken,
+                refreshToken: freshMatch.refreshToken ?? acc.refreshToken,
+                expiresAt: freshMatch.expiresInSec
+                  ? new Date(
+                      Date.now() + freshMatch.expiresInSec * 1000
+                    ).toISOString()
+                  : acc.expiresAt,
+              });
+            }
           }
           usedMap.set(`handle:${acc.handle.toLowerCase()}`, ow.name);
         }
@@ -1473,32 +1494,42 @@ export function createApp() {
         const c = candidates[0];
         const isMetaPageGroup =
           saved.group === 'facebook' || saved.group === 'instagram';
-        const metaHelpHtml = isMetaPageGroup
-          ? `<div style="margin-top:12px;padding:12px 14px;border-radius:9px;background:#F5F4F0;border:1px solid #E5E3DC;text-align:left;font-size:12.5px;line-height:1.5;color:#4A4945;"><strong>Adding a 2nd Page or Instagram under your same Facebook login?</strong><br/>1. Open <a href="https://www.facebook.com/settings/?tab=business_tools" target="_blank" rel="noopener" style="color:#D95D39;font-weight:600;">Facebook Business Integrations ↗</a> → click <strong>OmniPost → View and edit</strong> and check the box for your new Page &amp; Instagram (or click Remove to reset).<br/>2. Then click <a href="${escapeHtml(
-              incognitoStartUrl
-            )}" style="color:#181816;font-weight:600;">Retry Connect</a>.</div>`
-          : '';
+        const isThreadsGroup = saved.group === 'threads';
+
+        let primaryFixHtml = '';
+        if (isMetaPageGroup) {
+          const igPageRequirementNote =
+            saved.group === 'instagram'
+              ? `<div style="margin-top:8px;font-size:12px;color:#6E6D68;line-height:1.45;"><strong>Important for 2+ Instagrams under 1 Meta account:</strong> Meta only lists Instagram accounts that are switched to Creator/Business and linked 1-to-1 to their own Facebook Page (create a 2nd Page at <a href="https://www.facebook.com/pages/create" target="_blank" rel="noopener" style="color:#D95D39;font-weight:600;">facebook.com/pages/create ↗</a> and link your 2nd Instagram to it under Page Settings → Linked Accounts).</div>`
+              : '';
+
+          primaryFixHtml = `<div style="padding:15px;border-radius:10px;background:#F5F4F0;border:1px solid #E5E3DC;margin-bottom:12px;text-align:left;"><div style="font-size:13.5px;font-weight:600;color:#181816;margin-bottom:5px;">Multiple accounts under this same Meta login?</div><div style="font-size:12.5px;color:#4A4945;line-height:1.5;margin-bottom:11px;">Meta cached your initial <strong>${escapeHtml(
+            singleExistingWsName
+          )}</strong> checkbox selection and hid your other Pages/accounts. Click below to force Meta’s account checkboxes back open—then <strong>check ALL of your Pages &amp; Instagram accounts</strong> (keep ${escapeHtml(
+            singleExistingWsName
+          )} checked too):</div><form method="POST" action="/api/oauth/meta-reset-picker" style="margin:0;"><input type="hidden" name="pickToken" value="${escapeHtml(
+            pickToken
+          )}"/><button type="submit" style="width:100%;padding:10px 14px;border:none;border-radius:8px;background:#D95D39;color:#FFFFFF;font-size:13px;font-weight:600;cursor:pointer;">Re-Open Meta Page &amp; Account Selector →</button></form>${igPageRequirementNote}</div>`;
+        } else if (isThreadsGroup) {
+          primaryFixHtml = `<div style="padding:15px;border-radius:10px;background:#F5F4F0;border:1px solid #E5E3DC;margin-bottom:12px;text-align:left;"><div style="font-size:13.5px;font-weight:600;color:#181816;margin-bottom:5px;">Multiple Threads/Instagram profiles in the same Meta Accounts Center?</div><div style="font-size:12.5px;color:#4A4945;line-height:1.5;">1. Open <a href="https://accountscenter.instagram.com/password_and_security/" target="_blank" rel="noopener" style="color:#D95D39;font-weight:600;">Meta Accounts Center → Password &amp; security → Change password ↗</a> and tap your <strong>2nd @username</strong> to set its own password (it stays inside your same Meta account).<br/>2. Copy the Incognito link below, open <strong>Ctrl + Shift + N</strong>, and log in typing that <strong>exact @username</strong> (not your shared email).</div></div>`;
+        }
 
         res
           .status(200)
           .send(
             `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Switch Account · OmniPost</title><script>try{window.localStorage.setItem('omnipost_active_workspace_v1',${JSON.stringify(
               saved.workspaceId
-            )});}catch(e){}</script></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:30px;max-width:480px;width:100%;"><div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FDF2EE;color:#D95D39;font-size:12px;font-weight:600;margin-bottom:12px;">Stopped Auto-Link to Protect “${escapeHtml(
+            )});}catch(e){}</script></head><body style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F5F4F0;color:#181816;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><div style="background:#FFFFFF;border:1px solid #E5E3DC;border-radius:14px;padding:30px;max-width:490px;width:100%;"><div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FDF2EE;color:#D95D39;font-size:12px;font-weight:600;margin-bottom:12px;">Stopped Auto-Link to Protect “${escapeHtml(
               wsName
-            )}”</div><h2 style="margin:0 0 8px;font-size:19px;letter-spacing:-0.3px;">Browser returned ${escapeHtml(
+            )}”</div><h2 style="margin:0 0 8px;font-size:19px;letter-spacing:-0.3px;">Meta/Browser only returned ${escapeHtml(
               c.displayName
             )} (${escapeHtml(
               c.handle
             )})</h2><p style="margin:0 0 16px;font-size:13.5px;color:#6E6D68;line-height:1.55;">That channel is already linked to <strong>${escapeHtml(
               singleExistingWsName
-            )}</strong>. Because your browser is signed into ${escapeHtml(
-              singleExistingWsName
-            )}’s session, the platform tried to reuse it automatically.</p><div style="padding:14px;border-radius:10px;background:#F5F4F0;border:1px solid #E5E3DC;margin-bottom:12px;"><div style="font-size:13px;font-weight:600;color:#181816;margin-bottom:6px;">Fastest fix — connect your new account in Incognito:</div><div style="font-size:12.5px;color:#6E6D68;line-height:1.5;margin-bottom:10px;">Copy this link, press <strong>Ctrl + Shift + N</strong> (Incognito / Private window with no ${escapeHtml(
-              singleExistingWsName
-            )} cookies), and paste it to log into your new brand’s account:</div><div style="display:flex;gap:8px;"><input id="incogInput" readonly value="${escapeHtml(
+            )}</strong>, so we paused before linking it here.</p>${primaryFixHtml}<div style="padding:13px 14px;border-radius:10px;background:#F5F4F0;border:1px solid #E5E3DC;margin-bottom:12px;text-align:left;"><div style="font-size:12.5px;font-weight:600;color:#181816;margin-bottom:5px;">Or sign into a separate login in Incognito (Ctrl + Shift + N):</div><div style="display:flex;gap:8px;"><input id="incogInput" readonly value="${escapeHtml(
               incognitoStartUrl
-            )}" style="flex:1;padding:8px 10px;border:1px solid #D8D5CD;border-radius:7px;background:#FFFFFF;font-size:12px;color:#181816;"/><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('incogInput').value);this.textContent='Copied!';" style="padding:8px 14px;border:none;border-radius:7px;background:#181816;color:#FFFFFF;font-size:12.5px;font-weight:600;cursor:pointer;">Copy Link</button></div></div>${metaHelpHtml}<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid #E5E3DC;"><a href="${escapeHtml(
+            )}" style="flex:1;padding:8px 10px;border:1px solid #D8D5CD;border-radius:7px;background:#FFFFFF;font-size:12px;color:#181816;"/><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('incogInput').value);this.textContent='Copied!';" style="padding:8px 14px;border:none;border-radius:7px;background:#181816;color:#FFFFFF;font-size:12.5px;font-weight:600;cursor:pointer;">Copy Link</button></div></div><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid #E5E3DC;"><a href="${escapeHtml(
               returnAccountsUrl
             )}" style="font-size:13px;font-weight:600;color:#181816;text-decoration:none;">← Back to ${escapeHtml(
               wsName
@@ -1595,6 +1626,42 @@ export function createApp() {
       bundle: chosen,
     });
     res.status(200).send(html);
+  });
+
+  app.post('/api/oauth/meta-reset-picker', async (req, res) => {
+    pruneExpiredOAuthMaps();
+    const pickToken = String(req.body?.pickToken || '');
+    const pending = pendingOAuthCandidatePicks.get(pickToken);
+    if (!pending) {
+      res
+        .status(400)
+        .send('This OAuth reset link expired. Return to Accounts and click Connect again.');
+      return;
+    }
+    pendingOAuthCandidatePicks.delete(pickToken);
+
+    const userToken =
+      pending.candidates[0]?.rawUserAccessToken ||
+      pending.candidates[0]?.accessToken;
+    if (userToken) {
+      try {
+        await fetch(
+          `https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(
+            userToken
+          )}`,
+          { method: 'DELETE' }
+        );
+      } catch {
+        // Non-fatal: redirect to reauthorize flow regardless
+      }
+    }
+
+    const baseUrl = resolvePublicServerOrigin(req);
+    res.redirect(
+      `${baseUrl}/api/oauth/${pending.group}/start?workspaceId=${encodeURIComponent(
+        pending.workspaceId
+      )}&reauth=1`
+    );
   });
 
   app.post('/api/oauth/reassign-workspace', (req, res) => {
