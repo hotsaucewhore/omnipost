@@ -31,15 +31,15 @@ export function renderPrivacyHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy Policy & Data Protection — OmniPost Studio</title>
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />
-  <link rel="shortcut icon" href="/favicon.ico?v=3" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/app-icon.png?v=3" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4" />
+  <link rel="shortcut icon" href="/favicon.ico?v=4" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/app-icon.png?v=4" />
   <style>${EDITORIAL_LEGAL_CSS}</style>
 </head>
 <body>
   <main class="sheet">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-      <img src="/app-icon.png?v=3" alt="OmniPost Studio" style="width:34px;height:34px;border-radius:8px;border:1px solid #E4E2DC;" />
+      <img src="/app-icon.png?v=4" alt="OmniPost Studio" style="width:34px;height:34px;border-radius:8px;border:1px solid #E4E2DC;" />
       <div class="eyebrow" style="margin:0;">OmniPost Studio · Effective November 2026</div>
     </div>
     <h1>Privacy Policy, Data Protection &amp; User Data Deletion</h1>
@@ -93,15 +93,15 @@ export function renderTermsHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Terms of Service — OmniPost</title>
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />
-  <link rel="shortcut icon" href="/favicon.ico?v=3" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/app-icon.png?v=3" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4" />
+  <link rel="shortcut icon" href="/favicon.ico?v=4" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/app-icon.png?v=4" />
   <style>${EDITORIAL_LEGAL_CSS}</style>
 </head>
 <body>
   <main class="sheet">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-      <img src="/app-icon.png?v=3" alt="OmniPost Studio" style="width:34px;height:34px;border-radius:8px;border:1px solid #E4E2DC;" />
+      <img src="/app-icon.png?v=4" alt="OmniPost Studio" style="width:34px;height:34px;border-radius:8px;border:1px solid #E4E2DC;" />
       <div class="eyebrow" style="margin:0;">OmniPost · Effective November 2026</div>
     </div>
     <h1>Terms of Service</h1>

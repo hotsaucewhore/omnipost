@@ -1754,8 +1754,8 @@ async function runTests() {
     });
     assert.ok(bioSeoHtml.includes('Creator Studio (@creatorstudio)'));
     assert.ok(!bioSeoHtml.includes('/old-expo.ico'));
-    assert.ok(bioSeoHtml.includes('/favicon.png?v=3'));
-    assert.ok(bioSeoHtml.includes('/favicon.ico?v=3'));
+    assert.ok(bioSeoHtml.includes('/favicon.png?v=4'));
+    assert.ok(bioSeoHtml.includes('/favicon.ico?v=4'));
     assert.ok(
       bioSeoHtml.includes('https://omnipoststudio.com/og-card.png')
     );
