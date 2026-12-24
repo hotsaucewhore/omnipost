@@ -7,18 +7,79 @@ export interface RefreshedTokenOutcome {
 }
 
 const EXPIRY_SAFETY_BUFFER_MS = 5 * 60 * 1000; // Refresh 5 minutes before expiry
+const LONG_LIVED_REFRESH_BUFFER_MS = 7 * 24 * 3600 * 1000; // Refresh 60-day Meta/Threads tokens within 7 days of expiry
 
 export function isAccountTokenExpiring(account: StoredAccountRecord): boolean {
-  if (account.mode !== 'live' || !account.refreshToken) return false;
-  if (!account.expiresAt) return false;
+  if (account.mode !== 'live' || !account.expiresAt) return false;
   const expMs = new Date(account.expiresAt).getTime();
   if (!Number.isFinite(expMs)) return false;
+
+  if (
+    (account.platformGroup === 'instagram' ||
+      account.platformGroup === 'threads') &&
+    account.accessToken
+  ) {
+    return expMs - Date.now() <= LONG_LIVED_REFRESH_BUFFER_MS;
+  }
+
+  if (!account.refreshToken) return false;
   return expMs - Date.now() <= EXPIRY_SAFETY_BUFFER_MS;
 }
 
 export async function requestProviderTokenRefresh(
   account: StoredAccountRecord
 ): Promise<RefreshedTokenOutcome | null> {
+  if (
+    account.platformGroup === 'instagram' &&
+    account.accessToken &&
+    process.env.META_APP_ID &&
+    process.env.META_APP_SECRET
+  ) {
+    const params = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: process.env.META_APP_ID,
+      client_secret: process.env.META_APP_SECRET,
+      fb_exchange_token: account.accessToken,
+    });
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/oauth/access_token?${params.toString()}`
+    );
+    const json: any = await res.json();
+    if (!res.ok || !json.access_token) {
+      throw new Error(
+        json?.error?.message || 'Instagram 60-day token refresh failed'
+      );
+    }
+    return {
+      accessToken: String(json.access_token),
+      expiresAt: new Date(
+        Date.now() + Number(json.expires_in || 5184000) * 1000
+      ).toISOString(),
+    };
+  }
+
+  if (account.platformGroup === 'threads' && account.accessToken) {
+    const params = new URLSearchParams({
+      grant_type: 'th_refresh_token',
+      access_token: account.accessToken,
+    });
+    const res = await fetch(
+      `https://graph.threads.net/refresh_access_token?${params.toString()}`
+    );
+    const json: any = await res.json();
+    if (!res.ok || !json.access_token) {
+      throw new Error(
+        json?.error?.message || 'Threads 60-day token refresh failed'
+      );
+    }
+    return {
+      accessToken: String(json.access_token),
+      expiresAt: new Date(
+        Date.now() + Number(json.expires_in || 5184000) * 1000
+      ).toISOString(),
+    };
+  }
+
   if (!account.refreshToken) return null;
 
   switch (account.platformGroup) {

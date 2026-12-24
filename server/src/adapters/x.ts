@@ -2,6 +2,122 @@ import crypto from 'crypto';
 import fs from 'fs';
 import { OAuthTokenBundle, PlatformAdapter, PublishAdapterContext } from './types';
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function uploadXChunkedVideo(
+  videoPath: string,
+  mimeType: string,
+  accessToken: string,
+  onProgress: (pct: number, msg: string) => void
+): Promise<string> {
+  const stat = fs.statSync(videoPath);
+  const totalBytes = stat.size;
+
+  onProgress(20, 'Initializing X video upload session...');
+  const initBody = new URLSearchParams({
+    command: 'INIT',
+    total_bytes: String(totalBytes),
+    media_type: mimeType || 'video/mp4',
+    media_category: 'tweet_video',
+  });
+  const initRes = await fetch('https://api.x.com/2/media/upload', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: initBody.toString(),
+  });
+  const initJson: any = await initRes.json().catch(() => ({}));
+  const mediaId = String(initJson?.data?.id || initJson?.media_id_string || '');
+  if (!initRes.ok || !mediaId) {
+    throw new Error(
+      initJson?.detail ||
+        initJson?.error ||
+        `X video upload INIT failed (${initRes.status})`
+    );
+  }
+
+  const chunkBytes = 4 * 1024 * 1024; // 4 MB chunks
+  const totalSegments = Math.max(1, Math.ceil(totalBytes / chunkBytes));
+  const fd = fs.openSync(videoPath, 'r');
+  try {
+    for (let seg = 0; seg < totalSegments; seg++) {
+      const start = seg * chunkBytes;
+      const len = Math.min(chunkBytes, totalBytes - start);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, start);
+
+      const pct = Math.min(62, 24 + Math.round(((seg + 1) / totalSegments) * 38));
+      onProgress(
+        pct,
+        `Uploading X video chunk ${seg + 1}/${totalSegments}...`
+      );
+
+      const form = new FormData();
+      form.append('command', 'APPEND');
+      form.append('media_id', mediaId);
+      form.append('segment_index', String(seg));
+      form.append('media', new Blob([buf], { type: mimeType || 'video/mp4' }), 'chunk.mp4');
+
+      const appRes = await fetch('https://api.x.com/2/media/upload', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: form,
+      });
+      if (!appRes.ok) {
+        throw new Error(`X video chunk ${seg + 1} upload failed (${appRes.status})`);
+      }
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  onProgress(66, 'Finalizing X video upload...');
+  const finBody = new URLSearchParams({
+    command: 'FINALIZE',
+    media_id: mediaId,
+  });
+  const finRes = await fetch('https://api.x.com/2/media/upload', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: finBody.toString(),
+  });
+  const finJson: any = await finRes.json().catch(() => ({}));
+  if (!finRes.ok) {
+    throw new Error(finJson?.detail || 'X video FINALIZE failed');
+  }
+
+  let procInfo = finJson?.data?.processing_info || finJson?.processing_info;
+  for (let i = 0; i < 16 && procInfo; i++) {
+    const state = String(procInfo.state || '').toLowerCase();
+    if (state === 'succeeded') break;
+    if (state === 'failed') {
+      throw new Error(
+        procInfo?.error?.message || 'X video transcoding failed'
+      );
+    }
+    const waitSec = Math.min(6, Math.max(2, Number(procInfo.check_after_secs || 3)));
+    onProgress(70, 'Waiting for X video processing...');
+    await sleep(waitSec * 1000);
+    const stRes = await fetch(
+      `https://api.x.com/2/media/upload?command=STATUS&media_id=${encodeURIComponent(
+        mediaId
+      )}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const stJson: any = await stRes.json().catch(() => ({}));
+    procInfo = stJson?.data?.processing_info || stJson?.processing_info;
+  }
+
+  return mediaId;
+}
+
 export const xAdapter: PlatformAdapter = {
   accountGroup: 'x',
 
@@ -84,7 +200,19 @@ export const xAdapter: PlatformAdapter = {
 
     const mediaIds: string[] = [];
 
-    if (ctx.postKind === 'photo' && ctx.photoFilePaths?.length) {
+    if (
+      ctx.postKind === 'video' &&
+      ctx.videoFilePath &&
+      fs.existsSync(ctx.videoFilePath)
+    ) {
+      const videoMediaId = await uploadXChunkedVideo(
+        ctx.videoFilePath,
+        ctx.videoMeta?.mimeType || 'video/mp4',
+        ctx.account.accessToken,
+        (pct, msg) => ctx.onProgress('uploading', pct, msg)
+      );
+      mediaIds.push(videoMediaId);
+    } else if (ctx.postKind === 'photo' && ctx.photoFilePaths?.length) {
       const slice = ctx.photoFilePaths.slice(0, 4);
       ctx.onProgress('uploading', 35, `Uploading ${slice.length} photo(s) to X...`);
       for (const p of slice) {

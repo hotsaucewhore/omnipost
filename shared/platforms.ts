@@ -1911,3 +1911,87 @@ export function splitCaptionIntoThread(
     threadSteps: capped.slice(1),
   };
 }
+
+export interface QueueWeeklySlot {
+  /** 0 = Sunday .. 6 = Saturday */
+  weekday: number;
+  hour: number;
+  minute: number;
+}
+
+export interface WorkspaceQueueSchedule {
+  workspaceId: string;
+  slots: QueueWeeklySlot[];
+  updatedAt: string;
+}
+
+export const DEFAULT_QUEUE_SLOTS: QueueWeeklySlot[] = [
+  { weekday: 1, hour: 9, minute: 0 }, // Mon 9:00 AM
+  { weekday: 2, hour: 17, minute: 30 }, // Tue 5:30 PM
+  { weekday: 3, hour: 9, minute: 0 }, // Wed 9:00 AM
+  { weekday: 4, hour: 17, minute: 30 }, // Thu 5:30 PM
+  { weekday: 5, hour: 9, minute: 0 }, // Fri 9:00 AM
+  { weekday: 6, hour: 11, minute: 0 }, // Sat 11:00 AM
+];
+
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export function formatQueueSlotLabel(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return 'Next slot';
+  const day = SHORT_WEEKDAYS[d.getDay()];
+  const h24 = d.getHours();
+  const min = String(d.getMinutes()).padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${day} · ${h12}:${min} ${ampm}`;
+}
+
+export function computeNextOpenQueueSlot(
+  slots: QueueWeeklySlot[],
+  existingScheduledIsos: string[],
+  nowMs = Date.now()
+): { iso: string; label: string } {
+  const effectiveSlots = slots.length > 0 ? slots : DEFAULT_QUEUE_SLOTS;
+  const bookedTimes = existingScheduledIsos
+    .map((s) => new Date(s).getTime())
+    .filter((t) => Number.isFinite(t));
+
+  const minLeadMs = nowMs + 15 * 60 * 1000; // At least 15 minutes from now
+  const collisionWindowMs = 30 * 60 * 1000; // Avoid double-booking within 30 min
+
+  const candidates: number[] = [];
+  const startDay = new Date(nowMs);
+  startDay.setHours(0, 0, 0, 0);
+
+  for (let dayOffset = 0; dayOffset < 28; dayOffset++) {
+    const dayDate = new Date(startDay.getTime() + dayOffset * 24 * 3600 * 1000);
+    const wd = dayDate.getDay();
+    for (const slot of effectiveSlots) {
+      if (slot.weekday !== wd) continue;
+      const cand = new Date(dayDate);
+      cand.setHours(slot.hour, slot.minute, 0, 0);
+      const t = cand.getTime();
+      if (t >= minLeadMs) {
+        candidates.push(t);
+      }
+    }
+  }
+
+  candidates.sort((a, b) => a - b);
+  for (const t of candidates) {
+    const taken = bookedTimes.some(
+      (booked) => Math.abs(booked - t) < collisionWindowMs
+    );
+    if (!taken) {
+      const iso = new Date(t).toISOString();
+      return { iso, label: formatQueueSlotLabel(iso) };
+    }
+  }
+
+  // Fallback: next day at 9:00 AM
+  const fallback = new Date(nowMs + 24 * 3600 * 1000);
+  fallback.setHours(9, 0, 0, 0);
+  const iso = fallback.toISOString();
+  return { iso, label: formatQueueSlotLabel(iso) };
+}

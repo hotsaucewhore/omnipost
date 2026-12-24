@@ -13,8 +13,10 @@ import {
   BioPageConfig,
   BioPostCard,
   BrandWorkspace,
+  computeNextOpenQueueSlot,
   ConnectedAccount,
   ContentPreset,
+  DEFAULT_QUEUE_SLOTS,
   DEFAULT_USER_ID,
   DEFAULT_WORKSPACE_ID,
   detectPostKind,
@@ -33,11 +35,13 @@ import {
   PublicBioPagePayload,
   PublicReviewPayload,
   PublishJob,
+  QueueWeeklySlot,
   SocialCommentItem,
   SocialCommentReply,
   WORKSPACE_COLORS,
   WorkspaceApiKey,
   WorkspaceMember,
+  WorkspaceQueueSchedule,
   WorkspaceRole,
 } from '../../shared/platforms';
 import { StoredAccountRecord } from './adapters/types';
@@ -3466,6 +3470,80 @@ class SqliteStore {
       .prepare('DELETE FROM media_vault WHERE id = ? AND workspace_id = ?')
       .run(assetId, workspaceId);
     return Number(res.changes || 0) > 0;
+  }
+
+  // --- RECURRING QUEUE CADENCE & NEXT OPEN SLOT ---
+  getWorkspaceQueueSchedule(
+    workspaceId: string = DEFAULT_WORKSPACE_ID
+  ): WorkspaceQueueSchedule {
+    const key = `queue_schedule:${workspaceId}`;
+    const row = this.db
+      .prepare('SELECT value FROM meta WHERE key = ?')
+      .get(key) as { value: string } | undefined;
+    if (row?.value) {
+      try {
+        const parsed = JSON.parse(row.value) as WorkspaceQueueSchedule;
+        if (Array.isArray(parsed.slots) && parsed.slots.length > 0) {
+          return parsed;
+        }
+      } catch {
+        // Fall through to default schedule
+      }
+    }
+    return {
+      workspaceId,
+      slots: [...DEFAULT_QUEUE_SLOTS],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  updateWorkspaceQueueSchedule(
+    workspaceId: string,
+    rawSlots: QueueWeeklySlot[]
+  ): WorkspaceQueueSchedule {
+    const sanitized = rawSlots
+      .filter(
+        (s) =>
+          Number.isInteger(s.weekday) &&
+          s.weekday >= 0 &&
+          s.weekday <= 6 &&
+          Number.isInteger(s.hour) &&
+          s.hour >= 0 &&
+          s.hour <= 23 &&
+          Number.isInteger(s.minute) &&
+          s.minute >= 0 &&
+          s.minute <= 59
+      )
+      .slice(0, 28);
+
+    const schedule: WorkspaceQueueSchedule = {
+      workspaceId,
+      slots: sanitized.length > 0 ? sanitized : [...DEFAULT_QUEUE_SLOTS],
+      updatedAt: new Date().toISOString(),
+    };
+    this.db
+      .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+      .run(`queue_schedule:${workspaceId}`, JSON.stringify(schedule));
+    return schedule;
+  }
+
+  getNextOpenQueueSlot(workspaceId: string = DEFAULT_WORKSPACE_ID): {
+    iso: string;
+    label: string;
+    schedule: WorkspaceQueueSchedule;
+  } {
+    const schedule = this.getWorkspaceQueueSchedule(workspaceId);
+    const scheduledRows = this.db
+      .prepare(
+        "SELECT scheduled_at FROM jobs WHERE workspace_id = ? AND lifecycle = 'scheduled' AND scheduled_at IS NOT NULL"
+      )
+      .all(workspaceId) as Array<{ scheduled_at: string }>;
+
+    const next = computeNextOpenQueueSlot(
+      schedule.slots,
+      scheduledRows.map((r) => String(r.scheduled_at))
+    );
+    return { ...next, schedule };
   }
 }
 

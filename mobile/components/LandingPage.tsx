@@ -144,6 +144,14 @@ export function LandingPage({ onOpenAuth }: Props) {
   const [billingInterval, setBillingInterval] =
     useState<BillingInterval>('monthly');
   const [launchingDemo, setLaunchingDemo] = useState(false);
+  const [calcChannels, setCalcChannels] = useState<number>(7);
+
+  const omniMonthly = calcChannels <= 7 ? 12 : 29;
+  const bufferMonthly = calcChannels * 6;
+  const publerMonthly = 5 + Math.max(0, calcChannels - 1) * 4;
+  const blotatoMonthly = 29 + Math.max(0, calcChannels - 5) * 5;
+  const postBridgeMonthly = calcChannels <= 15 ? 39 : 99;
+  const annualSavingsVsBuffer = Math.max(0, (bufferMonthly - omniMonthly) * 12);
 
   const scenario = DEMO_SCENARIOS[demoFormat];
 
@@ -928,6 +936,192 @@ export function LandingPage({ onOpenAuth }: Props) {
               </View>
             </View>
 
+            {/* Interactive Competitor Savings Calculator */}
+            <View
+              style={[
+                styles.matrixSheet,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  padding: 18,
+                  gap: 14,
+                },
+              ]}
+            >
+              <View
+                style={{
+                  flexDirection: isMedium ? 'row' : 'column',
+                  alignItems: isMedium ? 'center' : 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <View style={{ gap: 2 }}>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontWeight: '700',
+                      color: palette.text,
+                    }}
+                  >
+                    Compare your monthly bill ({calcChannels} connected channels)
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      color: palette.textSecondary,
+                    }}
+                  >
+                    See how flat pricing compares to per-channel and capped schedulers
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {[3, 5, 7, 10, 15].map((count) => {
+                    const active = calcChannels === count;
+                    return (
+                      <Pressable
+                        key={count}
+                        onPress={() => setCalcChannels(count)}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: active ? palette.text : palette.border,
+                          backgroundColor: active
+                            ? palette.ctaBg
+                            : palette.surfaceSubtle,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '600',
+                            color: active
+                              ? palette.ctaText
+                              : palette.textSecondary,
+                          }}
+                        >
+                          {count} ch
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View
+                style={{
+                  flexDirection: isDesktop ? 'row' : 'column',
+                  gap: 10,
+                }}
+              >
+                {[
+                  {
+                    name: 'OmniPost Studio',
+                    price: `$${omniMonthly}/mo`,
+                    note:
+                      calcChannels <= 7
+                        ? 'Creator flat · FFmpeg + AI copy'
+                        : 'Studio unlimited brands & team',
+                    highlight: true,
+                  },
+                  {
+                    name: 'Buffer',
+                    price: `$${bufferMonthly}/mo`,
+                    note: '$6 × every single channel',
+                    highlight: false,
+                  },
+                  {
+                    name: 'Publer',
+                    price: `$${publerMonthly}/mo`,
+                    note: '$5 base + $4/extra channel',
+                    highlight: false,
+                  },
+                  {
+                    name: 'Blotato',
+                    price: `$${blotatoMonthly}/mo`,
+                    note: '$29 for 5 + $5/extra channel',
+                    highlight: false,
+                  },
+                  {
+                    name: 'Post Bridge',
+                    price: `$${postBridgeMonthly}/mo`,
+                    note: 'No built-in FFmpeg reframing',
+                    highlight: false,
+                  },
+                ].map((item) => (
+                  <View
+                    key={item.name}
+                    style={{
+                      flex: 1,
+                      padding: 12,
+                      borderRadius: 9,
+                      borderWidth: item.highlight ? 1.5 : 1,
+                      borderColor: item.highlight
+                        ? palette.accent
+                        : palette.border,
+                      backgroundColor: item.highlight
+                        ? palette.surfaceSubtle
+                        : palette.bg,
+                      gap: 3,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '600',
+                        color: item.highlight
+                          ? palette.accent
+                          : palette.textSecondary,
+                      }}
+                    >
+                      {item.name}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 20,
+                        fontWeight: '700',
+                        color: palette.text,
+                        letterSpacing: -0.4,
+                      }}
+                    >
+                      {item.price}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: palette.textMuted,
+                      }}
+                    >
+                      {item.note}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              {annualSavingsVsBuffer > 0 && (
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: palette.success,
+                  }}
+                >
+                  ✓ Switch {calcChannels} channels to OmniPost and save $
+                  {annualSavingsVsBuffer}/year vs Buffer alone.
+                </Text>
+              )}
+            </View>
+
             <View
               style={[
                 styles.pricingGrid,
@@ -975,6 +1169,23 @@ export function LandingPage({ onOpenAuth }: Props) {
                               ]}
                             >
                               Creator pick
+                            </Text>
+                          </View>
+                        )}
+                        {tierId === 'studio' && (
+                          <View
+                            style={[
+                              styles.featuredPill,
+                              { backgroundColor: palette.surfaceMuted },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.featuredPillText,
+                                { color: palette.accent },
+                              ]}
+                            >
+                              Founding rate
                             </Text>
                           </View>
                         )}

@@ -1,8 +1,104 @@
 import fs from 'fs';
+import path from 'path';
 import { OAuthTokenBundle, PlatformAdapter, PublishAdapterContext } from './types';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resolvePublicUploadUrl(localFilePath?: string): string | null {
+  if (!localFilePath || !fs.existsSync(localFilePath)) return null;
+  const origin = (
+    process.env.PUBLIC_SERVER_URL ||
+    (process.env.RAILWAY_PUBLIC_DOMAIN
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+      : '')
+  ).replace(/\/+$/, '');
+  if (!origin || !origin.startsWith('https://')) return null;
+  return `${origin}/uploads/${encodeURIComponent(path.basename(localFilePath))}`;
+}
+
+async function exchangeMetaLongLivedToken(
+  shortLivedToken: string,
+  fallbackExpiresIn?: number
+): Promise<{ accessToken: string; expiresInSec: number }> {
+  try {
+    const llParams = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: process.env.META_APP_ID ?? '',
+      client_secret: process.env.META_APP_SECRET ?? '',
+      fb_exchange_token: shortLivedToken,
+    });
+    const llRes = await fetch(
+      `https://graph.facebook.com/v21.0/oauth/access_token?${llParams.toString()}`
+    );
+    const llJson: any = await llRes.json();
+    if (llRes.ok && llJson?.access_token) {
+      return {
+        accessToken: String(llJson.access_token),
+        expiresInSec: Number(llJson.expires_in || 5184000), // 60 days
+      };
+    }
+  } catch {
+    // Fall back to short-lived token if Meta exchange endpoint is temporarily unavailable
+  }
+  return {
+    accessToken: shortLivedToken,
+    expiresInSec: Number(fallbackExpiresIn || 3600),
+  };
+}
+
+async function waitForIgContainerReady(
+  containerId: string,
+  token: string,
+  maxAttempts = 18,
+  intervalMs = 2500
+): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const statusRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        containerId
+      )}?fields=status_code,status&access_token=${encodeURIComponent(token)}`
+    );
+    const statusJson: any = await statusRes.json().catch(() => ({}));
+    if (
+      statusJson.status_code === 'FINISHED' ||
+      statusJson.status_code === 'PUBLISHED'
+    ) {
+      return;
+    }
+    if (statusJson.status_code === 'ERROR' || statusJson.status_code === 'EXPIRED') {
+      throw new Error(
+        statusJson.status || `Instagram media container failed (${statusJson.status_code})`
+      );
+    }
+    await sleep(intervalMs);
+  }
+}
+
+async function postInstagramFirstComment(
+  mediaId: string,
+  commentBody: string,
+  token: string
+): Promise<boolean> {
+  if (!commentBody.trim()) return false;
+  try {
+    await sleep(1800);
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: commentBody.trim().slice(0, 2200),
+          access_token: token,
+        }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export const instagramAdapter: PlatformAdapter = {
@@ -50,9 +146,18 @@ export const instagramAdapter: PlatformAdapter = {
       throw new Error(tokenJson.error?.message || 'Instagram Meta OAuth failed');
     }
 
+    // Upgrade 1-hour Meta OAuth token to a 60-day long-lived token
+    const longLived = await exchangeMetaLongLivedToken(
+      String(tokenJson.access_token),
+      tokenJson.expires_in
+    );
+    const activeToken = longLived.accessToken;
+
     // Discover ALL connected Instagram Business/Creator accounts across Facebook Pages & Business Portfolios
     const pagesRes = await fetch(
-      `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}&access_token=${tokenJson.access_token}`
+      `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}&access_token=${encodeURIComponent(
+        activeToken
+      )}`
     );
     const pagesJson: any = await pagesRes.json();
     const allPages: any[] = Array.isArray(pagesJson?.data)
@@ -61,7 +166,9 @@ export const instagramAdapter: PlatformAdapter = {
 
     try {
       const bizRes = await fetch(
-        `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}},client_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}}&access_token=${tokenJson.access_token}`
+        `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}},client_pages{id,name,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}}&access_token=${encodeURIComponent(
+          activeToken
+        )}`
       );
       const bizJson: any = await bizRes.json();
       for (const b of bizJson?.data ?? []) {
@@ -84,9 +191,9 @@ export const instagramAdapter: PlatformAdapter = {
       const igId = String(igAcc.id);
       if (!uniqueIg.has(igId)) {
         uniqueIg.set(igId, {
-          accessToken: tokenJson.access_token,
-          rawUserAccessToken: String(tokenJson.access_token),
-          expiresInSec: tokenJson.expires_in,
+          accessToken: activeToken,
+          rawUserAccessToken: activeToken,
+          expiresInSec: longLived.expiresInSec,
           externalAccountId: igId,
           handle: igAcc.username ? `@${igAcc.username}` : '@ig.creator',
           displayName: String(igAcc.name || p?.name || 'Instagram Creator'),
@@ -118,15 +225,148 @@ export const instagramAdapter: PlatformAdapter = {
   },
 
   async publishVideo(ctx: PublishAdapterContext) {
-    if (!ctx.videoFilePath || !fs.existsSync(ctx.videoFilePath)) {
-      throw new Error('Video file missing on relay server for Instagram Reels.');
-    }
     if (!ctx.account.accessToken || !ctx.account.externalAccountId) {
       throw new Error('Missing Instagram Graph API credentials.');
     }
 
     const igUserId = ctx.account.externalAccountId;
     const token = ctx.account.accessToken;
+    const caption = ctx.resolvedText.combinedCaptionOrDescription.slice(0, 2200);
+    const cleanHandle = ctx.account.handle.replace(/^@/, '');
+
+    // 1. Live Instagram Single Photo & Multi-Photo Carousel (up to 20 slides)
+    if (ctx.postKind === 'photo') {
+      const publicUrls = (ctx.photoFilePaths ?? [])
+        .slice(0, 20)
+        .map((p) => resolvePublicUploadUrl(p))
+        .filter((u): u is string => Boolean(u));
+
+      if (publicUrls.length === 0) {
+        throw new Error(
+          'Instagram Photo & Carousel publishing requires uploaded image files on a public HTTPS origin.'
+        );
+      }
+
+      let publishContainerId = '';
+      if (publicUrls.length === 1) {
+        ctx.onProgress('uploading', 40, 'Creating Instagram photo container...');
+        const singleRes = await fetch(
+          `https://graph.facebook.com/v21.0/${igUserId}/media`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              image_url: publicUrls[0],
+              caption,
+              access_token: token,
+            }),
+          }
+        );
+        const singleJson: any = await singleRes.json();
+        if (!singleRes.ok || !singleJson?.id) {
+          throw new Error(
+            singleJson?.error?.message || 'Failed to create Instagram photo container'
+          );
+        }
+        publishContainerId = String(singleJson.id);
+      } else {
+        const childIds: string[] = [];
+        for (let i = 0; i < publicUrls.length; i++) {
+          const pct = Math.min(68, 15 + Math.round(((i + 1) / publicUrls.length) * 50));
+          ctx.onProgress(
+            'uploading',
+            pct,
+            `Staging Instagram carousel slide ${i + 1}/${publicUrls.length}...`
+          );
+          const childRes = await fetch(
+            `https://graph.facebook.com/v21.0/${igUserId}/media`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                image_url: publicUrls[i],
+                is_carousel_item: true,
+                access_token: token,
+              }),
+            }
+          );
+          const childJson: any = await childRes.json();
+          if (!childRes.ok || !childJson?.id) {
+            throw new Error(
+              childJson?.error?.message ||
+                `Failed to stage Instagram carousel slide ${i + 1}`
+            );
+          }
+          childIds.push(String(childJson.id));
+        }
+
+        ctx.onProgress('processing', 75, 'Assembling Instagram carousel container...');
+        const carouselRes = await fetch(
+          `https://graph.facebook.com/v21.0/${igUserId}/media`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              media_type: 'CAROUSEL',
+              children: childIds.join(','),
+              caption,
+              access_token: token,
+            }),
+          }
+        );
+        const carouselJson: any = await carouselRes.json();
+        if (!carouselRes.ok || !carouselJson?.id) {
+          throw new Error(
+            carouselJson?.error?.message ||
+              'Failed to create Instagram carousel container'
+          );
+        }
+        publishContainerId = String(carouselJson.id);
+      }
+
+      ctx.onProgress('processing', 84, 'Waiting for Instagram media processing...');
+      await waitForIgContainerReady(publishContainerId, token);
+
+      const pubRes = await fetch(
+        `https://graph.facebook.com/v21.0/${igUserId}/media_publish`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            creation_id: publishContainerId,
+            access_token: token,
+          }),
+        }
+      );
+      const pubJson: any = await pubRes.json();
+      if (!pubRes.ok || pubJson.error) {
+        throw new Error(
+          pubJson.error?.message || 'Failed to publish Instagram photo post'
+        );
+      }
+
+      let firstCommentPosted = false;
+      if (ctx.resolvedText.firstComment) {
+        ctx.onProgress('processing', 95, 'Posting auto 1st comment on Instagram...');
+        firstCommentPosted = await postInstagramFirstComment(
+          String(pubJson.id),
+          ctx.resolvedText.firstComment,
+          token
+        );
+      }
+
+      return {
+        externalPostId: String(pubJson.id),
+        externalUrl: `https://www.instagram.com/${cleanHandle}/`,
+        firstCommentPosted,
+      };
+    }
+
+    // 2. Live Instagram Reels Video
+    if (!ctx.videoFilePath || !fs.existsSync(ctx.videoFilePath)) {
+      throw new Error('Video file missing on relay server for Instagram Reels.');
+    }
+
     const fileBuffer = fs.readFileSync(ctx.videoFilePath);
 
     ctx.onProgress('uploading', 15, 'Creating Instagram Reels resumable container...');
@@ -139,7 +379,7 @@ export const instagramAdapter: PlatformAdapter = {
         body: JSON.stringify({
           media_type: 'REELS',
           upload_type: 'resumable',
-          caption: ctx.resolvedText.combinedCaptionOrDescription.slice(0, 2200),
+          caption,
           share_to_feed: ctx.override.igShareToFeed !== false,
           access_token: token,
         }),
@@ -170,18 +410,7 @@ export const instagramAdapter: PlatformAdapter = {
     }
 
     ctx.onProgress('processing', 80, 'Waiting for Instagram Reels transcoding...');
-
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const statusRes = await fetch(
-        `https://graph.facebook.com/v21.0/${containerId}?fields=status_code,status&access_token=${token}`
-      );
-      const statusJson: any = await statusRes.json();
-      if (statusJson.status_code === 'FINISHED') break;
-      if (statusJson.status_code === 'ERROR') {
-        throw new Error(statusJson.status || 'Instagram Reels container processing failed');
-      }
-      await sleep(3000);
-    }
+    await waitForIgContainerReady(containerId, token, 20, 3000);
 
     const pubRes = await fetch(
       `https://graph.facebook.com/v21.0/${igUserId}/media_publish`,
@@ -199,9 +428,20 @@ export const instagramAdapter: PlatformAdapter = {
       throw new Error(pubJson.error?.message || 'Failed to publish Instagram Reel');
     }
 
+    let firstCommentPosted = false;
+    if (ctx.resolvedText.firstComment) {
+      ctx.onProgress('processing', 95, 'Posting auto 1st comment on Instagram Reel...');
+      firstCommentPosted = await postInstagramFirstComment(
+        String(pubJson.id),
+        ctx.resolvedText.firstComment,
+        token
+      );
+    }
+
     return {
-      externalPostId: pubJson.id,
-      externalUrl: `https://www.instagram.com/${ctx.account.handle.replace(/^@/, '')}/`,
+      externalPostId: String(pubJson.id),
+      externalUrl: `https://www.instagram.com/${cleanHandle}/`,
+      firstCommentPosted,
     };
   },
 };

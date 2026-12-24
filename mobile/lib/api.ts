@@ -2021,3 +2021,60 @@ export async function deleteMediaVaultAssetApi(
   }
   return json.assets || [];
 }
+
+export async function fetchNextQueueSlotApi(
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): Promise<{ iso: string; label: string; slotsCount: number } | null> {
+  try {
+    const res = await fetch(
+      `${SERVER_BASE_URL}/api/workspaces/${encodeURIComponent(
+        workspaceId
+      )}/next-slot`,
+      { headers: authHeaders() }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.iso) return null;
+    return {
+      iso: String(json.iso),
+      label: String(json.label || 'Next slot'),
+      slotsCount: Number(json.slotsCount || 6),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface AdaptedCopyApiResult {
+  engine: 'gemini_live' | 'smart_rules';
+  suggestedMasterTitle?: string;
+  suggestedFirstComment?: string;
+  platformOverrides: Partial<
+    Record<
+      PlatformId,
+      {
+        customTitle?: string;
+        customCaption: string;
+        customHashtags?: string;
+        rationale: string;
+      }
+    >
+  >;
+}
+
+export async function adaptCopyForPlatformsApi(params: {
+  master: MasterDraft;
+  postKind: 'video' | 'photo' | 'text';
+  enabledPlatforms: PlatformId[];
+}): Promise<AdaptedCopyApiResult> {
+  const res = await fetch(`${SERVER_BASE_URL}/api/ai/adapt-copy`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params),
+  });
+  const json = await res.json();
+  if (!res.ok || !json?.adapted) {
+    throw new Error(json?.error || 'Could not tailor copy right now.');
+  }
+  return json.adapted;
+}

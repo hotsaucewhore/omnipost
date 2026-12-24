@@ -14,9 +14,10 @@ import {
   summarizeVideoEdits,
 } from '../../shared/platforms';
 import { validateAllPlatforms } from '../../shared/validator';
+import { computeTikTokChunkPlan } from './adapters/tiktok';
 import { signTestStripeWebhookPayload } from './billing';
 import { extractUrlMetadata, parseRssOrAtomXml } from './importer';
-import { createApp, runDueScheduledTick } from './index';
+import { createApp, isTransientPublishError, runDueScheduledTick } from './index';
 import {
   isNonStandardVideoContainer,
   normalizeSubtitleToSrt,
@@ -1802,6 +1803,82 @@ async function runTests() {
     } finally {
       clipServer.close();
     }
+
+    console.log(
+      '26. Testing TikTok >64MB Chunk Plan, Auto-Retry Classifier, Queue Cadence Slots & Per-Platform Copy Adapter...'
+    );
+    const smallPlan = computeTikTokChunkPlan(12 * 1024 * 1024);
+    assert.strictEqual(smallPlan.totalChunkCount, 1);
+    assert.strictEqual(smallPlan.ranges[0].start, 0);
+    assert.strictEqual(smallPlan.ranges[0].end, 12 * 1024 * 1024 - 1);
+
+    const largeSize = 135 * 1024 * 1024;
+    const largePlan = computeTikTokChunkPlan(largeSize);
+    assert.strictEqual(largePlan.totalChunkCount, 13);
+    assert.strictEqual(largePlan.ranges[0].start, 0);
+    assert.strictEqual(largePlan.ranges[0].end, 10 * 1024 * 1024 - 1);
+    assert.strictEqual(
+      largePlan.ranges[largePlan.ranges.length - 1].end,
+      largeSize - 1
+    );
+
+    assert.strictEqual(isTransientPublishError('HTTP 429 Too Many Requests'), true);
+    assert.strictEqual(isTransientPublishError('503 Service Unavailable'), true);
+    assert.strictEqual(isTransientPublishError('401 Unauthorized invalid token'), false);
+    assert.strictEqual(isTransientPublishError('Simulated Instagram API error'), false);
+
+    // Recurring Queue Cadence + collision-free next open slot
+    const nextSlot1Res = await fetch(
+      `${baseUrl}/api/workspaces/ws_default/next-slot`
+    );
+    assert.strictEqual(nextSlot1Res.status, 200);
+    const nextSlot1: any = await nextSlot1Res.json();
+    assert.ok(nextSlot1.iso && nextSlot1.label);
+
+    const updateSchedRes = await fetch(
+      `${baseUrl}/api/workspaces/ws_default/queue-schedule`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slots: [
+            { weekday: 1, hour: 10, minute: 0 },
+            { weekday: 3, hour: 14, minute: 30 },
+            { weekday: 5, hour: 16, minute: 0 },
+          ],
+        }),
+      }
+    );
+    assert.strictEqual(updateSchedRes.status, 200);
+    const updateSchedJson: any = await updateSchedRes.json();
+    assert.strictEqual(updateSchedJson.schedule.slots.length, 3);
+    assert.ok(updateSchedJson.nextSlot.iso);
+
+    // 1-Click Per-Platform Copy & Hook Adapter
+    const adaptRes = await fetch(`${baseUrl}/api/ai/adapt-copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        postKind: 'video',
+        enabledPlatforms: ['youtube_shorts', 'tiktok', 'x', 'threads', 'bluesky'],
+        master: {
+          title: '',
+          caption:
+            'How we replaced six browser tabs with one 40-second publish workflow across every major creator channel. Full setup breakdown at https://omnipoststudio.com/guide',
+          hashtags: 'creatorstudio filmmaking productivity videoediting saas growth',
+        },
+      }),
+    });
+    assert.strictEqual(adaptRes.status, 200);
+    const adaptJson: any = await adaptRes.json();
+    assert.ok(adaptJson.adapted.platformOverrides.youtube_shorts.customTitle.includes('#Shorts'));
+    assert.ok(adaptJson.adapted.platformOverrides.x.customCaption.length <= 280);
+    assert.ok(adaptJson.adapted.platformOverrides.bluesky.customCaption.length <= 300);
+    assert.ok(
+      adaptJson.adapted.suggestedFirstComment?.includes(
+        'https://omnipoststudio.com/guide'
+      )
+    );
 
     console.log('✅ All OmniPost validation & server integration tests passed!');
   } finally {

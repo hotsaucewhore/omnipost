@@ -1,6 +1,53 @@
 import fs from 'fs';
 import { OAuthTokenBundle, PlatformAdapter, PublishAdapterContext } from './types';
 
+async function exchangeMetaLongLivedUserToken(
+  shortLivedToken: string
+): Promise<string> {
+  try {
+    const llParams = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: process.env.META_APP_ID ?? '',
+      client_secret: process.env.META_APP_SECRET ?? '',
+      fb_exchange_token: shortLivedToken,
+    });
+    const llRes = await fetch(
+      `https://graph.facebook.com/v21.0/oauth/access_token?${llParams.toString()}`
+    );
+    const llJson: any = await llRes.json();
+    if (llRes.ok && llJson?.access_token) {
+      return String(llJson.access_token);
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return shortLivedToken;
+}
+
+async function postFacebookFirstComment(
+  objectId: string,
+  commentBody: string | undefined,
+  pageToken: string
+): Promise<boolean> {
+  if (!commentBody || !commentBody.trim()) return false;
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(objectId)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: commentBody.trim(),
+          access_token: pageToken,
+        }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export const facebookAdapter: PlatformAdapter = {
   accountGroup: 'facebook',
 
@@ -46,8 +93,15 @@ export const facebookAdapter: PlatformAdapter = {
       throw new Error(tokenJson.error?.message || 'Facebook Meta OAuth failed');
     }
 
+    // Upgrading user token to 60-day long-lived BEFORE calling /me/accounts produces never-expiring Page access tokens!
+    const longLivedUserToken = await exchangeMetaLongLivedUserToken(
+      String(tokenJson.access_token)
+    );
+
     const pagesRes = await fetch(
-      `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=${tokenJson.access_token}`
+      `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token&access_token=${encodeURIComponent(
+        longLivedUserToken
+      )}`
     );
     const pagesJson: any = await pagesRes.json();
     const rawPages: any[] = Array.isArray(pagesJson?.data)
@@ -56,7 +110,9 @@ export const facebookAdapter: PlatformAdapter = {
 
     try {
       const bizRes = await fetch(
-        `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,access_token},client_pages{id,name,access_token}&access_token=${tokenJson.access_token}`
+        `https://graph.facebook.com/v21.0/me/businesses?fields=id,name,owned_pages{id,name,access_token},client_pages{id,name,access_token}&access_token=${encodeURIComponent(
+          longLivedUserToken
+        )}`
       );
       const bizJson: any = await bizRes.json();
       for (const b of bizJson?.data ?? []) {
@@ -78,7 +134,7 @@ export const facebookAdapter: PlatformAdapter = {
       if (!uniqueById.has(pageId)) {
         uniqueById.set(pageId, {
           accessToken: String(p.access_token),
-          rawUserAccessToken: String(tokenJson.access_token),
+          rawUserAccessToken: longLivedUserToken,
           externalAccountId: pageId,
           handle: String(p.name || 'Facebook Page'),
           displayName: String(p.name || 'Facebook Page'),
@@ -128,9 +184,15 @@ export const facebookAdapter: PlatformAdapter = {
       if (!feedRes.ok || feedJson.error) {
         throw new Error(feedJson?.error?.message || 'Facebook Page text post failed');
       }
+      const firstCommentPosted = await postFacebookFirstComment(
+        String(feedJson.id),
+        ctx.resolvedText.firstComment,
+        pageToken
+      );
       return {
         externalPostId: feedJson.id,
         externalUrl: `https://www.facebook.com/${feedJson.id}`,
+        firstCommentPosted,
       };
     }
 
@@ -161,11 +223,16 @@ export const facebookAdapter: PlatformAdapter = {
             photoJson?.error?.message || 'Facebook Page photo upload failed'
           );
         }
+        const targetId = String(photoJson.post_id || photoJson.id);
+        const firstCommentPosted = await postFacebookFirstComment(
+          targetId,
+          ctx.resolvedText.firstComment,
+          pageToken
+        );
         return {
-          externalPostId: photoJson.post_id || photoJson.id,
-          externalUrl: `https://www.facebook.com/${
-            photoJson.post_id || photoJson.id
-          }`,
+          externalPostId: targetId,
+          externalUrl: `https://www.facebook.com/${targetId}`,
+          firstCommentPosted,
         };
       }
 
@@ -211,9 +278,15 @@ export const facebookAdapter: PlatformAdapter = {
           feedJson?.error?.message || 'Facebook multi-photo feed post failed'
         );
       }
+      const firstCommentPosted = await postFacebookFirstComment(
+        String(feedJson.id),
+        ctx.resolvedText.firstComment,
+        pageToken
+      );
       return {
         externalPostId: feedJson.id,
         externalUrl: `https://www.facebook.com/${feedJson.id}`,
+        firstCommentPosted,
       };
     }
 
@@ -280,9 +353,15 @@ export const facebookAdapter: PlatformAdapter = {
         throw new Error(finishJson?.error?.message || 'Failed to finalize FB Reel');
       }
 
+      const firstCommentPosted = await postFacebookFirstComment(
+        String(videoId),
+        ctx.resolvedText.firstComment,
+        pageToken
+      );
       return {
         externalPostId: videoId,
         externalUrl: `https://www.facebook.com/reel/${videoId}`,
+        firstCommentPosted,
       };
     }
 
@@ -312,9 +391,15 @@ export const facebookAdapter: PlatformAdapter = {
       throw new Error(vidJson?.error?.message || 'Facebook Page Video upload failed');
     }
 
+    const firstCommentPosted = await postFacebookFirstComment(
+      String(vidJson.id),
+      ctx.resolvedText.firstComment,
+      pageToken
+    );
     return {
       externalPostId: vidJson.id,
       externalUrl: `https://www.facebook.com/watch/?v=${vidJson.id}`,
+      firstCommentPosted,
     };
   },
 };

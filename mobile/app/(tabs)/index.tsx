@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -45,6 +46,8 @@ import { VideoPreviewCard } from '../../components/VideoPreviewCard';
 import { PLATFORM_ICONS } from '../../constants/theme';
 import { useOmniPost } from '../../context/OmniPostContext';
 import {
+  adaptCopyForPlatformsApi,
+  fetchNextQueueSlotApi,
   importRemoteVideoUrlApi,
   importUrlPreviewApi,
   PlanLimitError,
@@ -274,6 +277,7 @@ export default function CreateStudioScreen() {
     openVaultModal,
     closeVaultModal,
     accounts,
+    jobs,
     recordCreatedJob,
     editingJob,
     setEditingJob,
@@ -314,6 +318,112 @@ export default function CreateStudioScreen() {
   const [draftSavedNotice, setDraftSavedNotice] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isEvergreen, setIsEvergreen] = useState(false);
+  const [nextQueueSlot, setNextQueueSlot] = useState<{
+    iso: string;
+    label: string;
+  } | null>(null);
+  const [tailoringCopy, setTailoringCopy] = useState(false);
+  const [tailorNotice, setTailorNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchNextQueueSlotApi(activeWorkspace.id).then((slot) => {
+      if (active && slot) {
+        setNextQueueSlot({ iso: slot.iso, label: slot.label });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeWorkspace.id, jobs.length]);
+
+  const handleTailorCopyForPlatforms = async () => {
+    if (!master.caption.trim() && !master.title.trim()) {
+      setSubmitError('Write a caption or title first to tailor per platform.');
+      return;
+    }
+    setTailoringCopy(true);
+    setSubmitError(null);
+    setTailorNotice(null);
+    try {
+      const postKind = detectPostKind(video, photos);
+      const adapted = await adaptCopyForPlatformsApi({
+        master,
+        postKind,
+        enabledPlatforms,
+      });
+      setMaster((prev) => ({
+        ...prev,
+        title: prev.title.trim()
+          ? prev.title
+          : adapted.suggestedMasterTitle || prev.title,
+        firstComment:
+          prev.firstComment?.trim() || adapted.suggestedFirstComment || undefined,
+      }));
+      setOverrides((prev) => {
+        const next = { ...prev };
+        let count = 0;
+        for (const pid of Object.keys(adapted.platformOverrides) as PlatformId[]) {
+          const item = adapted.platformOverrides[pid];
+          if (!item || !next[pid]) continue;
+          next[pid] = {
+            ...next[pid],
+            useCustomText: true,
+            customTitle: item.customTitle ?? next[pid].customTitle,
+            customCaption: item.customCaption,
+            customHashtags: item.customHashtags ?? next[pid].customHashtags,
+          };
+          count++;
+        }
+        setTailorNotice(
+          `Tailored ${count} channel${count === 1 ? '' : 's'} (${
+            adapted.engine === 'gemini_live' ? 'AI' : 'Smart rules'
+          }) — tap any channel tab to fine-tune.`
+        );
+        return next;
+      });
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Could not tailor copy.');
+    } finally {
+      setTailoringCopy(false);
+    }
+  };
+
+  const handleQueueNextSlot = async () => {
+    if (!canPublish) return;
+    setPublishing(true);
+    setSubmitError(null);
+    try {
+      const freshSlot =
+        (await fetchNextQueueSlotApi(activeWorkspace.id)) ?? nextQueueSlot;
+      const targetIso =
+        freshSlot?.iso ||
+        new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+      const job = await submitPublishJob({
+        workspaceId: activeWorkspace.id,
+        video,
+        photos,
+        master,
+        overrides,
+        lifecycle: 'scheduled',
+        scheduledAt: targetIso,
+        replaceJobId: editingJobId,
+        isEvergreen,
+      });
+      recordCreatedJob(job);
+      resetComposerBlank();
+      setPreferredPostsFilter('calendar');
+      router.push('/history');
+    } catch (err: any) {
+      if (err instanceof PlanLimitError || err?.code === 'PLAN_LIMIT_REACHED') {
+        openBillingModal(err.requiredTier ?? 'creator', err.message);
+        return;
+      }
+      setSubmitError(err?.message || 'Could not queue post.');
+    } finally {
+      setPublishing(false);
+    }
+  };
   const [urlImportOpen, setUrlImportOpen] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
@@ -958,6 +1068,23 @@ export default function CreateStudioScreen() {
           </Text>
 
           <View style={styles.presetFilterLinks}>
+            <Pressable
+              disabled={tailoringCopy}
+              onPress={() => void handleTailorCopyForPlatforms()}
+            >
+              <Text
+                style={[
+                  styles.quietTextBtn,
+                  {
+                    color: tailoringCopy ? palette.textMuted : palette.accent,
+                    fontWeight: '600',
+                  },
+                ]}
+              >
+                {tailoringCopy ? 'Tailoring…' : 'Tailor copy ✦'}
+              </Text>
+            </Pressable>
+            <Text style={{ color: palette.textMuted, fontSize: 12 }}>·</Text>
             <Pressable onPress={() => setUrlImportOpen((v) => !v)}>
               <Text
                 style={[
@@ -1153,6 +1280,35 @@ export default function CreateStudioScreen() {
                   Media vault
                 </Text>
               </Pressable>
+
+              {Platform.OS === 'web' && (
+                <Pressable
+                  onPress={() => {
+                    const clipUrl =
+                      process.env.EXPO_PUBLIC_CLIPFORGE_URL ||
+                      'https://omnipoststudio.com/welcome#clipforge';
+                    void Linking.openURL(clipUrl);
+                  }}
+                  style={[
+                    styles.mediaTypeBtn,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.border,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="cut-outline"
+                    size={15}
+                    color={palette.accent}
+                  />
+                  <Text
+                    style={[styles.mediaTypeBtnText, { color: palette.text }]}
+                  >
+                    Clip long video
+                  </Text>
+                </Pressable>
+              )}
             </View>
 
             <Text style={[styles.dropSub, { color: palette.textMuted }]}>
@@ -1517,6 +1673,28 @@ export default function CreateStudioScreen() {
         }}
       />
 
+      {tailorNotice && (
+        <View
+          style={[
+            styles.editingBanner,
+            {
+              backgroundColor: palette.surfaceSubtle,
+              borderTopWidth: 1,
+              borderTopColor: palette.border,
+            },
+          ]}
+        >
+          <Text style={[styles.editingText, { color: palette.textSecondary }]}>
+            {tailorNotice}
+          </Text>
+          <Pressable onPress={() => setTailorNotice(null)}>
+            <Text style={[styles.quietTextBtn, { color: palette.textMuted }]}>
+              Dismiss
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
       {submitError && (
         <View
           style={[
@@ -1625,6 +1803,37 @@ export default function CreateStudioScreen() {
           </View>
 
         <View style={styles.footerRight}>
+          {!scheduledAt && nextQueueSlot && (
+            <Pressable
+              disabled={!canPublish}
+              onPress={() => void handleQueueNextSlot()}
+              style={[
+                styles.schedulePillWrap,
+                {
+                  borderColor: palette.borderStrong,
+                  backgroundColor: palette.surface,
+                  opacity: canPublish ? 1 : 0.45,
+                },
+              ]}
+            >
+              <View style={styles.scheduleBtnInner}>
+                <Ionicons
+                  name="flash-outline"
+                  size={13.5}
+                  color={palette.accent}
+                />
+                <Text
+                  style={[
+                    styles.scheduleBtnText,
+                    { color: palette.text, fontWeight: '600' },
+                  ]}
+                >
+                  Queue · {nextQueueSlot.label}
+                </Text>
+              </View>
+            </Pressable>
+          )}
+
           <View
             style={[
               styles.schedulePillWrap,

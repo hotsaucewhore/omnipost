@@ -50,6 +50,7 @@ import {
   renderPrivacyHtml,
   renderTermsHtml,
 } from './compliance';
+import { adaptCopyForPlatforms } from './copyAdapter';
 import {
   downloadRemoteVideoClip,
   fetchAndExtractRss,
@@ -143,6 +144,29 @@ function pruneExpiredOAuthMaps(): void {
   }
 }
 
+export function isTransientPublishError(message: string): boolean {
+  const m = (message || '').toLowerCase();
+  if (!m) return false;
+  if (
+    m.includes('simulated') ||
+    m.includes('unauthorized') ||
+    m.includes('invalid scope') ||
+    m.includes('missing') ||
+    m.includes('forbidden') ||
+    m.includes('401') ||
+    m.includes('403')
+  ) {
+    return false;
+  }
+  return /(429|500|502|503|504|rate limit|too many requests|timeout|timed out|etimedout|econnreset|fetch failed|temporarily unavailable|service unavailable|try again later|socket hang up)/i.test(
+    m
+  );
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function executePlatformPublish(jobId: string, platformId: PlatformId) {
   const job = store.getJob(jobId);
   if (!job) return;
@@ -188,77 +212,132 @@ async function executePlatformPublish(jobId: string, platformId: PlatformId) {
     account.mode === 'live' &&
     (Boolean(account.accessToken) || adapter.isLiveConfigured());
 
-  try {
-    const ctx = {
-      jobId,
-      platformId,
-      postKind,
-      videoFilePath: selectedVideoPath,
-      photoFilePaths: files.photoPaths,
-      thumbnailFilePath: files.thumbnailPath,
-      videoMeta: job.video,
-      photosMeta: job.photos,
-      resolvedText,
-      override,
-      account,
-      onProgress: (stage: any, pct: number, message: string) => {
+  const retryDelaysMs = useLive ? [5000, 15000] : [];
+  let lastErr: any = null;
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      const ctx = {
+        jobId,
+        platformId,
+        postKind,
+        videoFilePath: selectedVideoPath,
+        photoFilePaths: files.photoPaths,
+        thumbnailFilePath: files.thumbnailPath,
+        videoMeta: job.video,
+        photosMeta: job.photos,
+        resolvedText,
+        override,
+        account,
+        onProgress: (stage: any, pct: number, message: string) => {
+          store.updateJobResult(jobId, platformId, (prev) => ({
+            ...prev,
+            status: stage,
+            progressPct: pct,
+            statusMessage: message,
+            updatedAt: new Date().toISOString(),
+          }));
+        },
+      };
+
+      const outcome = useLive
+        ? await adapter.publishVideo(ctx)
+        : await runSandboxPublish(ctx);
+
+      const firstCommentPosted = Boolean(outcome.firstCommentPosted);
+      const threadPostsCount = outcome.threadPostsCount;
+      const initialMetrics = generateInitialPostMetrics({
+        jobId,
+        platformId,
+        postKind,
+        firstCommentPosted,
+        createdAtIso: job.createdAt,
+      });
+
+      const threadSuffix =
+        threadPostsCount && threadPostsCount > 1
+          ? ` (${threadPostsCount}-post thread)`
+          : '';
+
+      store.updateJobResult(jobId, platformId, (prev) => ({
+        ...prev,
+        status: 'published',
+        progressPct: 100,
+        statusMessage: firstCommentPosted
+          ? `Published to ${spec.shortName}${threadSuffix} (+ 1st comment)`
+          : `Published to ${spec.shortName}${threadSuffix}`,
+        mode: useLive ? 'live' : 'sandbox',
+        externalPostId: outcome.externalPostId,
+        externalUrl: outcome.externalUrl,
+        firstCommentPosted,
+        ...(threadPostsCount && threadPostsCount > 1 ? { threadPostsCount } : {}),
+        metrics: prev.metrics ?? initialMetrics,
+        error: undefined,
+        updatedAt: new Date().toISOString(),
+      }));
+
+      if (useLive) {
+        void store.syncWorkspaceMetrics(wsId);
+      }
+      return;
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.message || 'Unexpected publishing error');
+      const canRetry =
+        attempt < retryDelaysMs.length && isTransientPublishError(msg);
+      if (canRetry) {
+        const delayMs = retryDelaysMs[attempt];
         store.updateJobResult(jobId, platformId, (prev) => ({
           ...prev,
-          status: stage,
-          progressPct: pct,
-          statusMessage: message,
+          status: 'processing',
+          progressPct: Math.max(12, prev.progressPct || 12),
+          statusMessage: `Transient ${spec.shortName} error — auto-retrying (${
+            attempt + 2
+          }/${retryDelaysMs.length + 1})...`,
           updatedAt: new Date().toISOString(),
         }));
-      },
-    };
-
-    const outcome = useLive
-      ? await adapter.publishVideo(ctx)
-      : await runSandboxPublish(ctx);
-
-    const firstCommentPosted = Boolean(outcome.firstCommentPosted);
-    const threadPostsCount = outcome.threadPostsCount;
-    const initialMetrics = generateInitialPostMetrics({
-      jobId,
-      platformId,
-      postKind,
-      firstCommentPosted,
-      createdAtIso: job.createdAt,
-    });
-
-    const threadSuffix =
-      threadPostsCount && threadPostsCount > 1
-        ? ` (${threadPostsCount}-post thread)`
-        : '';
-
-    store.updateJobResult(jobId, platformId, (prev) => ({
-      ...prev,
-      status: 'published',
-      progressPct: 100,
-      statusMessage: firstCommentPosted
-        ? `Published to ${spec.shortName}${threadSuffix} (+ 1st comment)`
-        : `Published to ${spec.shortName}${threadSuffix}`,
-      mode: useLive ? 'live' : 'sandbox',
-      externalPostId: outcome.externalPostId,
-      externalUrl: outcome.externalUrl,
-      firstCommentPosted,
-      ...(threadPostsCount && threadPostsCount > 1 ? { threadPostsCount } : {}),
-      metrics: prev.metrics ?? initialMetrics,
-      error: undefined,
-      updatedAt: new Date().toISOString(),
-    }));
-
-    if (useLive) {
-      void store.syncWorkspaceMetrics(wsId);
+        await sleepMs(delayMs);
+        continue;
+      }
+      break;
     }
-  } catch (err: any) {
-    store.updateJobResult(jobId, platformId, (prev) => ({
-      ...prev,
-      status: 'failed',
-      statusMessage: `Failed on ${spec.shortName}`,
-      error: err?.message || 'Unexpected publishing error',
-      updatedAt: new Date().toISOString(),
-    }));
+  }
+
+  const finalError = String(lastErr?.message || 'Unexpected publishing error');
+  store.updateJobResult(jobId, platformId, (prev) => ({
+    ...prev,
+    status: 'failed',
+    statusMessage: `Failed on ${spec.shortName}`,
+    error: finalError,
+    updatedAt: new Date().toISOString(),
+  }));
+
+  // Alert the workspace owner via Resend if a live post fails after all retries
+  if (useLive) {
+    try {
+      const ws = store.getWorkspaceById(wsId);
+      const owner = ws?.ownerUserId ? store.getUserById(ws.ownerUserId) : null;
+      if (owner?.email) {
+        const publicBase = (
+          process.env.PUBLIC_WEB_URL ||
+          process.env.PUBLIC_SERVER_URL ||
+          'https://omnipoststudio.com'
+        ).replace(/\/+$/, '');
+        const postLabel =
+          job.master.title.trim() ||
+          job.master.caption.trim().slice(0, 60) ||
+          'Your post';
+        void sendTransactionalEmail({
+          toEmail: owner.email,
+          subject: `Action needed: ${spec.shortName} publish failed on OmniPost Studio`,
+          category: 'publish_alert',
+          textBody: `${spec.shortName} could not publish "${postLabel}" after automatic retries.\n\nReason: ${finalError}\n\nRetry in 1 click without re-uploading: ${publicBase}/history`,
+          htmlBody: `<p><strong>${spec.shortName}</strong> could not publish <em>${postLabel}</em> after automatic retries.</p><p><strong>Reason:</strong> ${finalError}</p><p><a href="${publicBase}/history">Open Queue to retry in 1 click →</a></p>`,
+        }).then((eml) => store.recordOutboxEmail(eml));
+      }
+    } catch {
+      // Non-fatal alert error
+    }
   }
 }
 
@@ -3371,6 +3450,89 @@ export function createApp() {
     }
     store.deleteMediaVaultAsset(req.params.assetId, wsId);
     res.json({ ok: true, assets: store.getMediaVaultAssets(wsId) });
+  });
+
+  // --- RECURRING QUEUE SCHEDULE & 1-CLICK NEXT SLOT ---
+  app.get('/api/workspaces/:id/queue-schedule', (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.params.id);
+    const nextSlot = store.getNextOpenQueueSlot(wsId);
+    res.json({
+      schedule: nextSlot.schedule,
+      nextSlot: { iso: nextSlot.iso, label: nextSlot.label },
+    });
+  });
+
+  app.put('/api/workspaces/:id/queue-schedule', (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.params.id);
+    const rawSlots = Array.isArray(req.body?.slots) ? req.body.slots : [];
+    const schedule = store.updateWorkspaceQueueSchedule(wsId, rawSlots);
+    const nextSlot = store.getNextOpenQueueSlot(wsId);
+    res.json({
+      schedule,
+      nextSlot: { iso: nextSlot.iso, label: nextSlot.label },
+    });
+  });
+
+  app.get('/api/workspaces/:id/next-slot', (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    const wsId = resolveUserWorkspaceId(user, req.params.id);
+    const nextSlot = store.getNextOpenQueueSlot(wsId);
+    res.json({
+      iso: nextSlot.iso,
+      label: nextSlot.label,
+      slotsCount: nextSlot.schedule.slots.length,
+    });
+  });
+
+  // --- 1-CLICK PER-PLATFORM COPY & HOOK ADAPTER ---
+  app.post('/api/ai/adapt-copy', async (req, res) => {
+    const user = resolveRequestUser(req, res);
+    if (!user) return;
+    try {
+      const master = req.body?.master ?? {};
+      const caption = String(master.caption ?? '').trim();
+      const title = String(master.title ?? '').trim();
+      if (!caption && !title) {
+        res
+          .status(400)
+          .json({ error: 'Write a caption or title first so OmniPost can tailor it.' });
+        return;
+      }
+      const postKind =
+        req.body?.postKind === 'video' || req.body?.postKind === 'photo'
+          ? req.body.postKind
+          : 'text';
+      const enabledPlatforms: PlatformId[] = Array.isArray(
+        req.body?.enabledPlatforms
+      )
+        ? req.body.enabledPlatforms
+        : [];
+
+      const adapted = await adaptCopyForPlatforms({
+        master: {
+          title,
+          caption,
+          hashtags: String(master.hashtags ?? ''),
+          firstComment:
+            typeof master.firstComment === 'string'
+              ? master.firstComment
+              : undefined,
+        },
+        postKind,
+        enabledPlatforms,
+      });
+
+      res.json({ adapted });
+    } catch (err: any) {
+      res.status(500).json({
+        error: err?.message || 'Could not tailor copy right now.',
+      });
+    }
   });
 
   const staticWebDir =
