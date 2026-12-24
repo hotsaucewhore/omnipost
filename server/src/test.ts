@@ -1729,6 +1729,14 @@ async function runTests() {
     const ogBuf = await ogRes.arrayBuffer();
     assert.ok(ogBuf.byteLength > 10_000, 'og-card.png must serve non-empty PNG');
 
+    const favIcoRes = await fetch(`${baseUrl}/favicon.ico`);
+    assert.strictEqual(favIcoRes.status, 200);
+    const favPngRes = await fetch(`${baseUrl}/favicon.png`);
+    assert.strictEqual(favPngRes.status, 200);
+    assert.strictEqual(favPngRes.headers.get('content-type'), 'image/png');
+    const appIconRes = await fetch(`${baseUrl}/app-icon.png`);
+    assert.strictEqual(appIconRes.status, 200);
+
     const robotsTxt = await (await fetch(`${baseUrl}/robots.txt`)).text();
     assert.ok(robotsTxt.includes('Allow: /u/'));
     assert.ok(robotsTxt.includes('Disallow: /review/'));
@@ -1738,13 +1746,16 @@ async function runTests() {
     assert.ok(sitemapXml.includes('<urlset'));
     assert.ok(sitemapXml.includes('/u/creatorstudio'));
 
-    const sampleHtml = '<!DOCTYPE html><html><head><title>App</title></head><body></body></html>';
+    const sampleHtml = '<!DOCTYPE html><html><head><title>App</title><link rel="icon" href="/old-expo.ico" /></head><body></body></html>';
     const bioSeoHtml = injectDynamicSeoHead(sampleHtml, {
       reqPath: '/u/creatorstudio',
       publicOrigin: 'https://omnipoststudio.com',
       googleVerificationToken: 'test_gsc_token',
     });
     assert.ok(bioSeoHtml.includes('Creator Studio (@creatorstudio)'));
+    assert.ok(!bioSeoHtml.includes('/old-expo.ico'));
+    assert.ok(bioSeoHtml.includes('/favicon.png?v=3'));
+    assert.ok(bioSeoHtml.includes('/favicon.ico?v=3'));
     assert.ok(
       bioSeoHtml.includes('https://omnipoststudio.com/og-card.png')
     );

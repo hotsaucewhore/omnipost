@@ -472,7 +472,40 @@ export function createApp() {
     res.status(200).send(renderTermsHtml());
   });
 
-  // --- SOCIAL SHARE PREVIEW CARD, ROBOTS.TXT & SITEMAP.XML ---
+  // --- SOCIAL SHARE PREVIEW CARD, FAVICON, ROBOTS.TXT & SITEMAP.XML ---
+  app.get('/favicon.ico', (_req, res) => {
+    const icoPath = path.resolve(__dirname, '../public/favicon.ico');
+    if (!fs.existsSync(icoPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/x-icon');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(icoPath);
+  });
+
+  app.get('/favicon.png', (_req, res) => {
+    const pngPath = path.resolve(__dirname, '../public/favicon.png');
+    if (!fs.existsSync(pngPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(pngPath);
+  });
+
+  app.get('/app-icon.png', (_req, res) => {
+    const iconPath = path.resolve(__dirname, '../public/app-icon.png');
+    if (!fs.existsSync(iconPath)) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(iconPath);
+  });
+
   app.get('/og-card.png', (_req, res) => {
     const ogPath = path.resolve(__dirname, '../public/og-card.png');
     if (!fs.existsSync(ogPath)) {
@@ -3355,7 +3388,10 @@ export function createApp() {
         req.path === '/terms' ||
         req.path === '/robots.txt' ||
         req.path === '/sitemap.xml' ||
-        req.path === '/og-card.png'
+        req.path === '/og-card.png' ||
+        req.path === '/favicon.ico' ||
+        req.path === '/favicon.png' ||
+        req.path === '/app-icon.png'
       ) {
         next();
         return;

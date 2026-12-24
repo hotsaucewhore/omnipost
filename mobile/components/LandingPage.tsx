@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -204,8 +205,15 @@ export function LandingPage({ onOpenAuth }: Props) {
             onPress={() => router.push('/welcome')}
             style={styles.brandRow}
           >
-            <View
-              style={[styles.brandDot, { backgroundColor: palette.accent }]}
+            <Image
+              source={require('../assets/images/icon.png')}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor: palette.border,
+              }}
             />
             <Text style={[styles.brandWordmark, { color: palette.text }]}>
               omnipost
@@ -1061,8 +1069,15 @@ export function LandingPage({ onOpenAuth }: Props) {
           >
             <View style={{ gap: 3 }}>
               <View style={styles.brandRow}>
-                <View
-                  style={[styles.brandDot, { backgroundColor: palette.accent }]}
+                <Image
+                  source={require('../assets/images/icon.png')}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                  }}
                 />
                 <Text style={[styles.footerBrand, { color: palette.text }]}>
                   omnipost

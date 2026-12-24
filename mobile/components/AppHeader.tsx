@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -71,8 +72,15 @@ export function AppHeader() {
         <View style={styles.leftCluster}>
           <View style={styles.brandAndWorkspace}>
             <Pressable onPress={() => router.push('/')} style={styles.brandBtn}>
-              <View
-                style={[styles.brandDot, { backgroundColor: palette.accent }]}
+              <Image
+                source={require('../assets/images/icon.png')}
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                }}
               />
               <Text style={[styles.brandWordmark, { color: palette.text }]}>
                 omnipost

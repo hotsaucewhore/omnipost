@@ -185,6 +185,9 @@ export function injectDynamicSeoHead(
 
   const tags: string[] = [
     `<title>${escapeHtml(meta.title)}</title>`,
+    `<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />`,
+    `<link rel="shortcut icon" href="/favicon.ico?v=3" />`,
+    `<link rel="apple-touch-icon" sizes="192x192" href="/app-icon.png?v=3" />`,
     `<meta name="description" content="${escapeHtml(meta.description)}" />`,
     `<meta name="robots" content="${escapeHtml(meta.robots)}" />`,
     `<link rel="canonical" href="${escapeHtml(meta.canonicalUrl)}" />`,
@@ -245,6 +248,8 @@ export function injectDynamicSeoHead(
     );
   }
 
-  const stripped = rawHtml.replace(/<title>[\s\S]*?<\/title>/i, '');
+  const stripped = rawHtml
+    .replace(/<title>[\s\S]*?<\/title>/i, '')
+    .replace(/<link[^>]+rel=["'](?:shortcut\s+)?icon["'][^>]*>/gi, '');
   return stripped.replace('<head>', `<head>\n    ${tags.join('\n    ')}`);
 }

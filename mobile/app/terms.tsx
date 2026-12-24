@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React from 'react';
 import {
+  Image,
   Linking,
   Pressable,
   ScrollView,
@@ -35,8 +36,15 @@ export default function TermsOfServiceScreen() {
             onPress={() => router.push('/welcome')}
             style={styles.brandRow}
           >
-            <View
-              style={[styles.brandDot, { backgroundColor: palette.accent }]}
+            <Image
+              source={require('../assets/images/icon.png')}
+              style={{
+                width: 26,
+                height: 26,
+                borderRadius: 6,
+                borderWidth: 1,
+                borderColor: palette.border,
+              }}
             />
             <Text style={[styles.brandText, { color: palette.text }]}>
               omnipost
